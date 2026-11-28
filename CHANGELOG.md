@@ -13,6 +13,9 @@ Add a line under Unreleased in the same pull request as the change; see
   allows, then pauses. Pausing stops it early, and Reset to start goes back to where it
   began. Once the board settles, it skips the cycles left, so a still or repeating board
   arrives at once however far ahead the generation is.
+- **GIF of the view**: on an unbounded board with nothing selected, **Area** in Export
+  chooses between the area the run fills and **This view**, which records the cells on
+  screen, whatever passes through them.
 
 ### Fixed
 

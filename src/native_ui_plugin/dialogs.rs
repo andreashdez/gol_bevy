@@ -10,6 +10,7 @@ use crate::{
         BOARD_SIZE_MAX, BOARD_SIZE_MIN, BOARD_SIZE_PRESETS, BoardSettings, DiagnosticsOverlay,
         Theme, WEB_BUILD,
     },
+    sparse_board::CellRect,
     universe::Universe,
     workspace::DecodedWorkspace,
 };
@@ -54,6 +55,16 @@ pub(crate) enum DialogKind {
     Jump,
     /// Asks before a validated workspace file replaces the current one.
     ConfirmOpen,
+}
+
+/// What a GIF of an unbounded board records when nothing is selected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum RecordArea {
+    /// The box the live cells fill over the whole recording.
+    #[default]
+    Run,
+    /// The cells on screen.
+    View,
 }
 
 impl DialogKind {
@@ -102,6 +113,7 @@ pub(super) struct Drafts {
     seed: String,
     /// How many generations a GIF records.
     generations: String,
+    record_area: RecordArea,
     /// How many generations Jump steps forward.
     jump_by: String,
     /// The generation Jump runs to.
@@ -129,6 +141,7 @@ impl Default for Drafts {
             density: 25,
             seed: String::new(),
             generations: "100".into(),
+            record_area: RecordArea::Run,
             jump_by: "1000".into(),
             jump_to: "1000".into(),
             feedback: String::new(),
@@ -137,6 +150,12 @@ impl Default for Drafts {
             rule_first: false,
             rebuild: false,
         }
+    }
+}
+
+impl Drafts {
+    pub(super) fn record_area(&self) -> RecordArea {
+        self.record_area
     }
 }
 
@@ -171,12 +190,33 @@ pub(super) enum DialogReadout {
 #[derive(Component)]
 pub(super) struct WhileRecording;
 
+/// Shown only where a GIF can record either the run or the view: on an
+/// unbounded board with nothing selected.
+#[derive(Component)]
+pub(super) struct ChoosesRecordArea;
+
 /// Shows the recording's controls while there is one to control.
 pub(super) fn sync_recording(
     dialog: Res<FileDialog>,
     mut nodes: Query<&mut Node, With<WhileRecording>>,
 ) {
     let display = if dialog.recording() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut nodes {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
+
+pub(super) fn sync_record_area(
+    sim: Res<Simulation>,
+    mut nodes: Query<&mut Node, With<ChoosesRecordArea>>,
+) {
+    let display = if sim.app.board.finite().is_none() && sim.app.selection().is_none() {
         Display::Flex
     } else {
         Display::None
@@ -201,7 +241,7 @@ impl Plugin for NativeDialogsPlugin {
 }
 
 #[derive(SystemParam)]
-pub(super) struct DialogState<'w> {
+pub(super) struct DialogState<'w, 's> {
     mode: ResMut<'w, NativeUi>,
     capture: ResMut<'w, crate::ui_input::UiInputCapture>,
     drafts: ResMut<'w, Drafts>,
@@ -216,6 +256,8 @@ pub(super) struct DialogState<'w> {
     theme: Res<'w, Theme>,
     /// Whether a recorded GIF colours cells by age.
     cell_age: Res<'w, crate::shared::CellAge>,
+    /// For the cells in view, when a GIF records them.
+    viewpoint: crate::plane_view::PlaneViewpoint<'w, 's>,
     /// Absent in tests, which must not touch the system clipboard.
     clipboard: Option<ResMut<'w, Clipboard>>,
 }
@@ -480,6 +522,7 @@ fn dialog_action(
             }
         },
         Action::SaveGifPeriod => request_save_gif(&mut state, GifLength::Period),
+        Action::RecordArea(area) => state.drafts.record_area = *area,
         Action::CancelRecording => cancel_recording(&mut state),
         Action::OpenWorkspace => request_open(&mut state),
         Action::OpenRle => {
@@ -687,7 +730,9 @@ pub(super) fn update_dialogs(
                     state.sim.step_samples,
                 )
             }
-            DialogReadout::RecordedArea => recorded_area_label(&state.sim.app),
+            DialogReadout::RecordedArea => {
+                recorded_area_label(&state.sim.app, recorded_view(&state))
+            }
             DialogReadout::Generation => {
                 format!("The board is at generation {}.", state.sim.app.epoch)
             }
@@ -704,10 +749,17 @@ pub(super) fn update_dialogs(
     }
 }
 
+/// The cells on screen, if a GIF is to record them instead of the run.
+fn recorded_view(state: &DialogState) -> Option<CellRect> {
+    (state.drafts.record_area == RecordArea::View)
+        .then(|| state.viewpoint.cells(state.sim.plane_origin))
+        .flatten()
+}
+
 /// What a GIF would record, said in the Export dialog, so a pattern that would
 /// grow out of the picture can be given room first.
-fn recorded_area_label(app: &GolApp) -> String {
-    match app.recorded_area() {
+fn recorded_area_label(app: &GolApp, view: Option<CellRect>) -> String {
+    match app.recorded_area(view) {
         Ok(RecordedArea::Selection(rect)) => {
             format!("Records your {} × {} selection.", rect.width, rect.height)
         }
@@ -717,7 +769,11 @@ fn recorded_area_label(app: &GolApp) -> String {
         ),
         Ok(RecordedArea::Run(rect)) => format!(
             "Records the area the pattern fills over the whole recording, {} × {} now; \
-             it measures the run first. Select an area to record a fixed one.",
+             it measures the run first. Choose This view, or select an area, to record a fixed one.",
+            rect.width, rect.height
+        ),
+        Ok(RecordedArea::View(rect)) => format!(
+            "Records the {} × {} cells in view, whatever passes through them.",
             rect.width, rect.height
         ),
         Err(error) => error.to_string(),
@@ -767,6 +823,7 @@ fn build_dialog(commands: &mut Commands, kind: DialogKind, drafts: &Drafts) {
                         heading(p, "Image", "Save a PNG of the selection, or else of the whole board, or of the live cells of an unbounded board, in the theme's colours.");
                         p.spawn(row()).with_children(|p| { button(p, image, Action::SaveImage); });
                         heading(p, "Animation", "Record a looping GIF at the playback speed, from the current generation on, coloured by age if Cell age is on. One period records until the board comes back to it, so the loop has no jump. The board plays on meanwhile.");
+                        p.spawn((Node::default(), ChoosesRecordArea)).with_children(|p| setting(p, "Area", |p| segmented(p, &[("Whole run", Action::RecordArea(RecordArea::Run)), ("This view", Action::RecordArea(RecordArea::View))])));
                         p.spawn((label("", 14.0, Token::Ink), DialogReadout::RecordedArea));
                         action_row(p, gif, Action::SaveGif, |p| inline_field(p, "Generations", &drafts.generations, Field::Generations, false));
                         p.spawn(row()).with_children(|p| { button(p, period, Action::SaveGifPeriod); });

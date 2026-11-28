@@ -22,7 +22,8 @@ installing anything.
   that grows as far as the pattern does.
 - **RLE import and export**, compatible with other Life tools such as Golly, and
   workspace files that keep the board and imported patterns between runs.
-- **PNG and GIF export** of the board or a selection, in the theme's colours.
+- **PNG and GIF export** of the board or a selection, or a GIF of the view, in the theme's
+  colours.
 - **Keyboard and screen reader friendly**: Tab navigation and accessible names on every
   control, a cell cursor for editing the board from the keyboard, and dark, light, and
   high-contrast themes.
@@ -161,8 +162,6 @@ The pages are built from `docs/`, so they can be read there too.
 
 - [ ] **HashLife for the unbounded board**, so long-running patterns such as breeders
   can run far past today's memory limit and reach generations like 2³⁰ quickly.
-- [ ] **GIF of the current view** on the unbounded board, beside recording a selection or
-  the area the run fills.
 - [ ] **Signed and notarized macOS builds**, so the download opens without the `xattr`
   step.
 - [ ] **More downloads**: a Linux arm64 build, and a Flatpak.

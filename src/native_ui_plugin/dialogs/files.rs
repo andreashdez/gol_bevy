@@ -103,12 +103,13 @@ pub(super) fn request_save_image(state: &mut DialogState) {
     }
 }
 
-/// Records the selection, or else the board, as a GIF.
+/// Records the selection, or else the board, or the view chosen on an unbounded
+/// board, as a GIF.
 pub(super) fn request_save_gif(state: &mut DialogState, length: GifLength) {
     if file_dialog_busy(state) {
         return;
     }
-    match state.sim.app.board_gif(length) {
+    match state.sim.app.board_gif(length, super::recorded_view(state)) {
         Ok(request) => {
             let colors =
                 crate::render_plugin::gif_colors(state.theme.board(), state.cell_age.enabled);

@@ -50,6 +50,8 @@ pub(super) enum Action {
     SaveGif,
     /// Records the selection, or else the board, until it comes back round.
     SaveGifPeriod,
+    /// Chooses what a GIF of the unbounded board records without a selection.
+    RecordArea(dialogs::RecordArea),
     /// Stops the GIF being recorded, saving nothing.
     CancelRecording,
     OpenWorkspace,
@@ -115,6 +117,7 @@ pub(super) fn activate(
         | Action::SaveImage
         | Action::SaveGif
         | Action::SaveGifPeriod
+        | Action::RecordArea(_)
         | Action::CancelRecording
         | Action::OpenWorkspace
         | Action::OpenRle

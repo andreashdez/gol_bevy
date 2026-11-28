@@ -1216,7 +1216,7 @@ fn an_image_shows_the_selection_or_else_the_board_or_the_live_cells_of_the_plane
     app.board.populate(3000, 0);
     assert_eq!(app.board_image().unwrap().size(), (3006, 10));
     assert_eq!(
-        app.board_gif(GifLength::Generations(10)).unwrap_err(),
+        app.board_gif(GifLength::Generations(10), None).unwrap_err(),
         ImageExportError::TooLarge(2048)
     );
     app.board.populate(i64::MIN, i64::MAX);
@@ -1227,7 +1227,7 @@ fn an_image_shows_the_selection_or_else_the_board_or_the_live_cells_of_the_plane
 }
 
 #[test]
-fn a_gif_records_the_selection_or_the_board_or_the_run_of_an_unbounded_one() {
+fn a_gif_records_the_selection_or_the_board_or_the_run_or_the_view_of_an_unbounded_one() {
     let mut app = App::new(16, 8);
     app.populate_board(3, 2);
     let rect = |left, bottom, width, height| CellRect {
@@ -1236,18 +1236,22 @@ fn a_gif_records_the_selection_or_the_board_or_the_run_of_an_unbounded_one() {
         width,
         height,
     };
-    let area = |app: &App| app.board_gif(GifLength::Generations(5)).unwrap().area;
-    assert_eq!(
-        app.recorded_area(),
-        Ok(RecordedArea::Board(rect(0, 0, 16, 8)))
-    );
-    assert_eq!(area(&app), GifArea::Fixed(rect(0, 0, 16, 8)));
+    let view = rect(-40, -30, 80, 60);
+    let area = |app: &App, view| app.board_gif(GifLength::Generations(5), view).unwrap().area;
+    // A finite board records all of itself, whatever the view.
+    for view in [None, Some(view)] {
+        assert_eq!(
+            app.recorded_area(view),
+            Ok(RecordedArea::Board(rect(0, 0, 16, 8)))
+        );
+        assert_eq!(area(&app, view), GifArea::Fixed(rect(0, 0, 16, 8)));
+    }
     selecting(&mut app, (4, 2), (2, 1));
     assert_eq!(
-        app.recorded_area(),
+        app.recorded_area(None),
         Ok(RecordedArea::Selection(rect(2, 1, 3, 2)))
     );
-    assert_eq!(area(&app), GifArea::Fixed(rect(2, 1, 3, 2)));
+    assert_eq!(area(&app, None), GifArea::Fixed(rect(2, 1, 3, 2)));
 
     // Without a selection, the unbounded board's box is only where the run starts.
     app.set_tool(EditTool::Draw);
@@ -1256,12 +1260,29 @@ fn a_gif_records_the_selection_or_the_board_or_the_run_of_an_unbounded_one() {
     app.board.populate(-5, 9);
     app.board.populate(1, 0);
     assert_eq!(
-        app.recorded_area(),
+        app.recorded_area(None),
         Ok(RecordedArea::Run(rect(-5, 0, 7, 10)))
     );
-    assert_eq!(area(&app), GifArea::Run);
+    assert_eq!(area(&app, None), GifArea::Run);
+    // The view is fixed, even where it misses the live cells, as they may come into it.
+    assert_eq!(app.recorded_area(Some(view)), Ok(RecordedArea::View(view)));
+    assert_eq!(area(&app, Some(view)), GifArea::Fixed(view));
+    let far = rect(500, 500, 10, 10);
+    assert_eq!(area(&app, Some(far)), GifArea::Fixed(far));
+    assert_eq!(
+        app.recorded_area(Some(rect(0, 0, 2049, 10))),
+        Err(ImageExportError::ViewTooLarge(2048))
+    );
+    // A selection still wins over the view.
+    selecting(&mut app, (0, 0), (2, 3));
+    assert_eq!(
+        app.recorded_area(Some(view)),
+        Ok(RecordedArea::Selection(rect(0, 0, 3, 4)))
+    );
+    app.clear_selection();
     app.board.clear();
-    assert_eq!(app.recorded_area(), Err(ImageExportError::Empty));
+    assert_eq!(app.recorded_area(None), Err(ImageExportError::Empty));
+    assert_eq!(app.recorded_area(Some(view)), Err(ImageExportError::Empty));
 }
 
 #[test]
@@ -1269,14 +1290,16 @@ fn a_gif_plays_at_the_playback_speed_from_a_copy_of_the_board() {
     let mut app = App::new(16, 8);
     app.populate_board(3, 2);
     app.set_tick_rate_ms(150);
-    let request = app.board_gif(GifLength::Generations(30)).unwrap();
+    let request = app.board_gif(GifLength::Generations(30), None).unwrap();
     assert_eq!(
         (request.length(), request.ms_per_generation),
         (GifLength::Generations(30), 150)
     );
     app.set_max_speed();
     assert_eq!(
-        app.board_gif(GifLength::Period).unwrap().ms_per_generation,
+        app.board_gif(GifLength::Period, None)
+            .unwrap()
+            .ms_per_generation,
         20
     );
 

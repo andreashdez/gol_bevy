@@ -60,6 +60,8 @@ pub enum ImageExportError {
     Empty,
     /// Wider or taller than this many cells.
     TooLarge(usize),
+    /// A view to record wider or taller than this many cells.
+    ViewTooLarge(usize),
 }
 
 impl fmt::Display for ImageExportError {
@@ -69,6 +71,10 @@ impl fmt::Display for ImageExportError {
             Self::TooLarge(limit) => write!(
                 f,
                 "That's over {limit} cells on a side, too large to draw · select a smaller area."
+            ),
+            Self::ViewTooLarge(limit) => write!(
+                f,
+                "The view is over {limit} cells across, too large to record · zoom in, or select an area."
             ),
         }
     }
@@ -83,6 +89,8 @@ pub enum RecordedArea {
     /// The box the live cells of an unbounded board fill over the whole
     /// recording, which starts as this one around them now.
     Run(CellRect),
+    /// The cells in view on an unbounded board.
+    View(CellRect),
 }
 
 /// A rectangle picked with the Select tool: the cell a drag started on, the one
@@ -275,9 +283,15 @@ impl App {
     /// `length` generations from the current one, to record over the
     /// [`recorded_area`](Self::recorded_area) at the playback speed, from a
     /// copy of the board.
-    pub fn board_gif(&self, length: GifLength) -> Result<GifRequest, ImageExportError> {
-        let area = match self.recorded_area()? {
-            RecordedArea::Selection(rect) | RecordedArea::Board(rect) => GifArea::Fixed(rect),
+    pub fn board_gif(
+        &self,
+        length: GifLength,
+        view: Option<CellRect>,
+    ) -> Result<GifRequest, ImageExportError> {
+        let area = match self.recorded_area(view)? {
+            RecordedArea::Selection(rect)
+            | RecordedArea::Board(rect)
+            | RecordedArea::View(rect) => GifArea::Fixed(rect),
             RecordedArea::Run(_) => GifArea::Run,
         };
         Ok(GifRequest {
@@ -293,9 +307,22 @@ impl App {
     }
 
     /// What a GIF records: the selection, or else the whole of a finite board,
-    /// or else, on an unbounded board, the box its live cells fill over the
-    /// whole recording, so a growing pattern stays in the picture.
-    pub fn recorded_area(&self) -> Result<RecordedArea, ImageExportError> {
+    /// or else, on an unbounded board, `view`, the cells on screen, if given,
+    /// or else the box its live cells fill over the whole recording, so a
+    /// growing pattern stays in the picture.
+    pub fn recorded_area(&self, view: Option<CellRect>) -> Result<RecordedArea, ImageExportError> {
+        if let (None, Universe::Unbounded(plane), Some(view)) =
+            (self.selection(), &self.board, view)
+        {
+            // Cells may travel into an empty view, but not out of an empty board.
+            if plane.live_bounds().is_none() {
+                return Err(ImageExportError::Empty);
+            }
+            if view.width > MAX_GIF_SIDE || view.height > MAX_GIF_SIDE {
+                return Err(ImageExportError::ViewTooLarge(MAX_GIF_SIDE));
+            }
+            return Ok(RecordedArea::View(view));
+        }
         let rect = self.image_area(MAX_GIF_SIDE)?;
         Ok(
             match (self.selection().is_some(), self.board.finite().is_none()) {

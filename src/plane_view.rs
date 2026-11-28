@@ -281,7 +281,7 @@ struct BoardSprites<'w, 's> {
 }
 
 #[derive(SystemParam)]
-struct PlaneViewpoint<'w, 's> {
+pub(crate) struct PlaneViewpoint<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     cameras:
         Query<'w, 's, (&'static Camera, &'static Transform, &'static Projection), With<MainCamera>>,
@@ -298,6 +298,11 @@ impl PlaneViewpoint<'_, '_> {
         let size = camera.logical_viewport_size()? * ortho.scale;
         let view = Rect::from_center_size(transform.translation.truncate(), size);
         Some((view, ortho.scale / (CELL_SIZE * window.scale_factor())))
+    }
+
+    /// The cells the camera sees, for `origin` the plane's origin.
+    pub(crate) fn cells(&self, origin: (i64, i64)) -> Option<CellRect> {
+        self.view().map(|(view, _)| view_cells(view, origin))
     }
 }
 

@@ -111,7 +111,9 @@ The dialog says which area it records:
 
 - your [selection](#selections), if there is one, up to 2048 cells on a side, whatever passes through it;
 - otherwise the whole finite board;
-- otherwise, on an unbounded board, the box the live cells fill over the whole recording. It steps a copy of the board through the run first to measure it, as "Measuring how far it grows…", then records, so a pattern that grows or travels stays in the picture from the first frame to the last. That takes up to twice as long. If the run would grow past 2048 cells on a side, nothing is saved; select an area to record part of it.
+- otherwise, on an unbounded board, what **Area** chooses:
+  - **Whole run**, the box the live cells fill over the whole recording. It steps a copy of the board through the run first to measure it, as "Measuring how far it grows…", then records, so a pattern that grows or travels stays in the picture from the first frame to the last. That takes up to twice as long. If the run would grow past 2048 cells on a side, nothing is saved; select an area to record part of it.
+  - **This view**, the cells on screen, whatever passes through them, as a selection of them would. Zoom in if the view is over 2048 cells across.
 
 For a GIF that loops without a jump, click **Save one period…** instead. It records from the current generation until the board comes back to it, up to 1000 generations, so the last frame leads straight back into the first. The board has to be repeating already: a pattern still settling never comes back to where it is, and the GIF isn't saved. Run the board until the status bar shows its period first. The period is the whole board's, so a selection loops after the board's period even if what's inside it repeats sooner.
 

@@ -472,7 +472,7 @@ fn a_gif_records_the_generations_asked_for_and_refuses_a_count_out_of_range() {
     let gif = world
         .resource::<Simulation>()
         .app
-        .board_gif(GifLength::Generations(5))
+        .board_gif(GifLength::Generations(5), None)
         .unwrap();
     choose(
         &mut world,
@@ -501,7 +501,7 @@ fn one_period_reports_its_length_or_why_there_is_none() {
         let gif = world
             .resource::<Simulation>()
             .app
-            .board_gif(GifLength::Period)
+            .board_gif(GifLength::Period, None)
             .unwrap();
         choose(
             world,

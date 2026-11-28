@@ -23,6 +23,8 @@ pub(super) struct ViewState<'w> {
     pub(super) focus: Res<'w, InputFocus>,
     pub(super) focus_visible: Res<'w, InputFocusVisible>,
     pub(super) theme: Res<'w, Theme>,
+    /// What a GIF of the unbounded board records.
+    pub(super) drafts: Res<'w, dialogs::Drafts>,
 }
 
 pub(super) type RootNode<'a> = (
@@ -49,6 +51,7 @@ pub(super) fn sync(
         focus,
         focus_visible,
         theme,
+        drafts,
     } = view;
     let palette = sim.app.palette_shown();
     for (mut node, mut visibility, sidebar, toolbar) in &mut roots {
@@ -137,6 +140,7 @@ pub(super) fn sync(
             Action::RulePreset(index) => dialogs::RULE_PRESETS
                 .get(*index)
                 .is_some_and(|(_, rule)| sim.app.rule_label() == *rule),
+            Action::RecordArea(area) => drafts.record_area() == *area,
             _ => false,
         };
         if matches!(
@@ -152,6 +156,7 @@ pub(super) fn sync(
                 | Action::Theme(_)
                 | Action::Edges(_)
                 | Action::Unbounded
+                | Action::RecordArea(_)
         ) {
             accessible.set_toggled(if selected {
                 accesskit::Toggled::True
