@@ -112,6 +112,10 @@ pub struct App {
     /// Nodes a tree working off the main thread may make.
     #[cfg(not(target_arch = "wasm32"))]
     tree_node_budget: usize,
+    /// The power of two generations each step of hyperspeed runs, while ∞ on
+    /// the unbounded board is in it.
+    #[cfg(not(target_arch = "wasm32"))]
+    hyper_power: Option<u8>,
     /// The part of the unbounded board on screen.
     view_cells: Option<CellRect>,
 
@@ -158,6 +162,8 @@ impl App {
             chunk_budget: PLANE_CHUNKS_MAX,
             #[cfg(not(target_arch = "wasm32"))]
             tree_node_budget: crate::hashlife::TREE_NODES_MAX,
+            #[cfg(not(target_arch = "wasm32"))]
+            hyper_power: None,
             view_cells: None,
             board,
         }

@@ -506,6 +506,17 @@ fn change_text(change: Option<isize>) -> String {
     }
 }
 
+/// The step of hyperspeed as a power of two, as in ×2¹⁶.
+fn hyper_text(power: u8) -> String {
+    const DIGITS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    let exponent: String = power
+        .to_string()
+        .bytes()
+        .map(|digit| DIGITS[usize::from(digit - b'0')])
+        .collect();
+    format!("×2{exponent}")
+}
+
 /// The population and its change, whose tooltip says how the board settled.
 #[derive(Component)]
 pub(super) struct PopulationReadout;
@@ -575,13 +586,14 @@ pub(super) fn sync_status(
                 } else {
                     Token::Muted
                 }));
-                // A jump on a tree holds the counter still until it lands.
-                let state = match (running, sim.app.jump_target()) {
-                    (true, Some(_)) => "Jumping",
-                    (true, None) => "Running",
-                    (false, _) => "Paused",
-                };
-                state.to_owned()
+                // A jump on a tree holds the counter still until it lands, and
+                // hyperspeed moves it a power of two at a time.
+                match (running, sim.app.jump_target(), sim.app.hyperspeed()) {
+                    (true, Some(_), _) => "Jumping".to_owned(),
+                    (true, None, Some(power)) => format!("Running {}", hyper_text(power)),
+                    (true, None, None) => "Running".to_owned(),
+                    (false, ..) => "Paused".to_owned(),
+                }
             }
             Readout::Generation => sim.app.epoch.to_string(),
             Readout::Population => live.to_string(),
@@ -991,6 +1003,13 @@ mod tests {
         for rate in 1..40 {
             assert!(rate_to_ms(rate as f32) >= rate_to_ms(rate as f32 + 1.0));
         }
+    }
+
+    #[test]
+    fn a_step_of_hyperspeed_reads_as_a_power_of_two() {
+        assert_eq!(hyper_text(0), "×2⁰");
+        assert_eq!(hyper_text(16), "×2¹⁶");
+        assert_eq!(hyper_text(59), "×2⁵⁹");
     }
 
     #[test]

@@ -85,7 +85,7 @@ Running   Gen 1520   842 alive −12   B3/S23   (40, 29)
 
 From left to right:
 
-- **Running** or **Paused**, in a pill that turns green while the simulation runs.
+- **Running** or **Paused**, in a pill that turns green while the simulation runs. It says **Jumping** during a [jump](simulation.qd#jump-to-a-generation), and shows the step during [hyperspeed](simulation.qd#max-speed), as in **Running ×2¹⁶**.
 - The generation counter. Click it to [jump to a generation](simulation.qd#jump-to-a-generation).
 - The number of living cells, how the latest generation changed it, and, from 900 pixels wide, a line of the population over the last 256 generations of the run. The change reads `+12`, `−12`, or `±0` for a stable population. The change disappears after an edit, undo, or counter reset, since it no longer describes the board. Once the board [settles](simulation.qd#when-the-board-settles), `stable` or `period 2` takes its place; hover over it to see the generation that began.
 - The rule. Click it to open [Settings](settings.qd#simulation) with the rulestring ready to edit.

@@ -57,12 +57,13 @@ fn run_due_steps(sim: &mut Simulation, delta: Duration, max_speed_budget: Durati
         return 0;
     }
 
-    // A tree working off the main thread, on a long jump or a run past the
-    // chunk budget, holds the board until it lands; the frame only checks on it.
+    // A tree working off the main thread, on a long jump, a run past the chunk
+    // budget, or hyperspeed, holds the board until it lands; the frame only
+    // checks on it, and counts the generations it landed.
     #[cfg(not(target_arch = "wasm32"))]
-    if sim.app.on_tree() {
+    if let Some(landed) = sim.app.on_tree() {
         sim.accumulator = Duration::ZERO;
-        return 0;
+        return landed;
     }
     let jumping = sim.app.jump_target().is_some();
     if jumping || sim.app.is_max_speed() {
@@ -76,11 +77,14 @@ fn run_due_steps(sim: &mut Simulation, delta: Duration, max_speed_budget: Durati
                 return steps;
             }
             steps += 1;
+            if !jumping && steps == MAX_SPEED_STEPS_PER_FRAME {
+                // Generations this cheap mean a settled or regular pattern.
+                #[cfg(not(target_arch = "wasm32"))]
+                sim.app.enter_hyperspeed();
+                return steps;
+            }
             // A step can pause the board by settling it, or by ending a jump.
-            if (!jumping && steps == MAX_SPEED_STEPS_PER_FRAME)
-                || started.elapsed() >= max_speed_budget
-                || !sim.app.is_running()
-            {
+            if started.elapsed() >= max_speed_budget || !sim.app.is_running() {
                 return steps;
             }
         }
@@ -306,13 +310,60 @@ mod tests {
         }
         let target = 3 * MAX_SPEED_STEPS_PER_FRAME as usize;
         sim.app.jump_to(target).unwrap();
+        let mut landed = 0;
         while sim.app.is_running() {
-            assert_eq!(run(&mut sim, Duration::ZERO, Duration::from_secs(60)), 0);
+            landed += run(&mut sim, Duration::ZERO, Duration::from_secs(60));
             std::thread::sleep(Duration::from_millis(1));
         }
+        // Frames count the generations the tree landed, all on one frame.
+        assert_eq!(landed, target as u64);
         assert_eq!(sim.app.epoch, target);
         assert_eq!(sim.app.board.live_cells_count(), 5);
         // Rows count upwards, so the glider flew a cell north-east every 4.
         assert!(sim.app.board.is_alive(1 + 768, 768));
+    }
+
+    #[test]
+    fn a_capped_frame_at_max_speed_on_the_plane_turns_to_hyperspeed() {
+        let mut sim = Simulation::new(GolApp::new(8, 8));
+        sim.app.set_unbounded().unwrap();
+        for (x, y) in [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)] {
+            sim.app.populate_board(x, y);
+        }
+        sim.app.set_max_speed();
+        sim.app.toggle_running();
+        assert_eq!(
+            run(&mut sim, Duration::ZERO, Duration::from_secs(60)),
+            MAX_SPEED_STEPS_PER_FRAME
+        );
+        assert_eq!(sim.app.hyperspeed(), Some(10));
+
+        let mut landed = MAX_SPEED_STEPS_PER_FRAME;
+        for _ in 0..100_000 {
+            if sim.app.epoch >= 1 << 30 {
+                break;
+            }
+            landed += run(&mut sim, Duration::ZERO, Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let epoch = sim.app.epoch;
+        assert!(epoch >= 1 << 30, "a glider's steps only grow");
+        assert_eq!(landed, epoch as u64);
+        assert!(sim.app.hyperspeed() > Some(10));
+        assert_eq!(sim.app.board.live_cells_count(), 5);
+        assert!(
+            sim.app
+                .board
+                .is_alive(1 + epoch as i64 / 4, epoch as i64 / 4)
+        );
+
+        // Leaving ∞ ends it once the step under way lands.
+        sim.app.set_tick_rate_ms(100);
+        while sim.app.tree_working() {
+            run(&mut sim, Duration::ZERO, Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        run(&mut sim, Duration::ZERO, Duration::from_secs(60));
+        assert_eq!(sim.app.hyperspeed(), None);
     }
 }

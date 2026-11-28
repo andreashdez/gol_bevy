@@ -13,7 +13,7 @@ use {
         universe::Universe,
     },
     bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, futures::check_ready},
-    std::sync::Arc,
+    std::{sync::Arc, time::Duration},
 };
 
 /// Generations of population kept for the status bar's line.
@@ -23,6 +23,19 @@ pub const POPULATION_HISTORY: usize = 256;
 /// HashLife tree: more than a frame at ∞ steps.
 #[cfg(not(target_arch = "wasm32"))]
 pub const TREE_JUMP_MIN: usize = 1024;
+
+/// The step hyperspeed starts at: the 1024 generations of the capped frame at ∞
+/// that turned it on.
+#[cfg(not(target_arch = "wasm32"))]
+const HYPER_START: u8 = 10;
+
+/// The largest step hyperspeed takes, which the largest tree allows.
+#[cfg(not(target_arch = "wasm32"))]
+const HYPER_MAX: u8 = 59;
+
+/// How long a step of hyperspeed should take: the stepping a frame at ∞ gets.
+#[cfg(not(target_arch = "wasm32"))]
+const HYPER_STEP_TIME: Duration = Duration::from_millis(8);
 
 /// Why playback stopped by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,16 +87,18 @@ impl fmt::Display for JumpError {
 enum Landing {
     /// Ends a jump on this generation.
     Jump(usize),
-    /// Carries a run past the chunk budget onto the tree, a generation on from
-    /// this one.
-    Run(usize),
+    /// Carries a run past the chunk budget onto the tree, a generation on.
+    Run,
+    /// A step of hyperspeed, this many generations on.
+    Hyper(u64),
 }
 
 /// Work on a tree on another thread, and what it lands as.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct TreeWork {
     control: Arc<StepControl>,
-    task: Task<Result<Plane, Stopped>>,
+    /// The plane it lands as, and how long the tree took.
+    task: Task<Result<(Plane, Duration), Stopped>>,
     landing: Landing,
 }
 
@@ -126,12 +141,18 @@ impl App {
 
     /// Runs generations as fast as the frame allows until generation `target`,
     /// then pauses. It is one run, so Reset to start goes back to where it
-    /// began; pausing ends it. Returns `target`.
+    /// began; pausing ends it. A jump ends hyperspeed. Returns `target`.
     pub fn jump_to(&mut self, target: usize) -> Result<usize, JumpError> {
         if target <= self.epoch {
             return Err(JumpError::Passed {
                 current: self.epoch,
             });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // A step of hyperspeed could land past the target.
+            self.tree_work = None;
+            self.hyper_power = None;
         }
         self.jump_target = Some(target);
         self.running = true;
@@ -163,32 +184,112 @@ impl App {
         std::mem::take(&mut self.jump_requested)
     }
 
-    /// Whether this frame belongs to a tree working off the main thread:
-    /// starting a long jump on one, waiting on one, or landing what it did.
-    /// Natively, a jump on the unbounded board with more than
-    /// [`TREE_JUMP_MIN`] generations to go runs on a HashLife tree, built there
-    /// from a copy of the board, so the board stays as it was until the tree
-    /// lands and pausing leaves nothing to undo.
+    /// Whether this frame belongs to a tree working off the main thread, and if
+    /// so the generations it landed: starting a long jump or a step of
+    /// hyperspeed on one, waiting on one, or landing what it did. Natively, a
+    /// jump on the unbounded board with more than [`TREE_JUMP_MIN`] generations
+    /// to go runs on a HashLife tree, built there from a copy of the board, so
+    /// the board stays as it was until the tree lands and pausing leaves
+    /// nothing to undo.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn on_tree(&mut self) -> bool {
+    pub fn on_tree(&mut self) -> Option<u64> {
         if let Some(work) = &mut self.tree_work {
             let Some(result) = check_ready(&mut work.task) else {
-                return true;
+                return Some(0);
             };
             let landing = work.landing;
             self.tree_work = None;
-            self.land(landing, result);
-            return true;
+            let landed = self.land(landing, result);
+            // The next step starts at once, so no frame goes by without one.
+            if self.hyperspeed_goes_on() {
+                self.hyper_step();
+            }
+            return Some(landed);
         }
-        let Some(target) = self.jump_target() else {
-            return false;
+        if let Some(target) = self.jump_target() {
+            let generations = target - self.epoch;
+            if self.board.finite().is_some() || generations <= TREE_JUMP_MIN {
+                return None;
+            }
+            self.work_on_tree(generations as u64, Landing::Jump(target));
+            return Some(0);
+        }
+        if self.hyperspeed_goes_on() {
+            self.hyper_step();
+            return Some(0);
+        }
+        None
+    }
+
+    /// Natively, ∞ on the unbounded board turns to hyperspeed once a frame runs
+    /// its whole cap of generations, which only a settled or regular pattern
+    /// allows. From then on each step is a power of two generations on a tree,
+    /// doubling while steps are quick and halving while they are slow, so the
+    /// counter climbs exponentially. Pausing, leaving ∞, a jump, or an edit
+    /// ends it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn enter_hyperspeed(&mut self) {
+        if self.hyper_power.is_none() && self.hyperspeed_allowed() {
+            self.hyper_power = Some(HYPER_START);
+        }
+    }
+
+    /// The power of two generations each step of hyperspeed runs, while it does.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn hyperspeed(&self) -> Option<u8> {
+        self.hyper_power
+    }
+
+    /// The web build has no trees to run hyperspeed on.
+    #[cfg(target_arch = "wasm32")]
+    pub fn hyperspeed(&self) -> Option<u8> {
+        None
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hyperspeed_allowed(&self) -> bool {
+        self.running
+            && self.max_speed
+            && self.jump_target.is_none()
+            && self.board.finite().is_none()
+    }
+
+    /// Whether hyperspeed is on and may stay on, ending it if not.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hyperspeed_goes_on(&mut self) -> bool {
+        if !self.hyperspeed_allowed() {
+            self.hyper_power = None;
+        }
+        self.hyper_power.is_some()
+    }
+
+    /// Starts the next step of hyperspeed, as far as the counter can go.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hyper_step(&mut self) {
+        let Some(power) = self.hyper_power else {
+            return;
         };
-        let generations = target - self.epoch;
-        if self.board.finite().is_some() || generations <= TREE_JUMP_MIN {
-            return false;
+        let room = usize::MAX - self.epoch;
+        if room == 0 {
+            self.hyper_power = None;
+            return;
         }
-        self.work_on_tree(generations as u64, Landing::Jump(target));
-        true
+        let power = power.min(room.ilog2() as u8);
+        self.hyper_power = Some(power);
+        let generations = 1u64 << power;
+        self.work_on_tree(generations, Landing::Hyper(generations));
+    }
+
+    /// Doubles the step after a quick one and halves it after a slow one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pace_hyperspeed(&mut self, took: Duration) {
+        if let Some(power) = &mut self.hyper_power {
+            if took < HYPER_STEP_TIME / 2 {
+                *power = (*power + 1).min(HYPER_MAX);
+            } else if took > HYPER_STEP_TIME * 2 {
+                *power = power.saturating_sub(1);
+            }
+        }
     }
 
     /// Whether a tree is working off the main thread, so no generation may run
@@ -207,22 +308,29 @@ impl App {
     /// Runs `generations` of the unbounded board on a tree in Bevy's async
     /// compute pool. The tree is built there, within its budget, from a copy of
     /// the plane, and lands as chunks if they would take at most half the chunk
-    /// budget.
+    /// budget. Hyperspeed keeps the tree, and with it everything its steps have
+    /// worked out, for the next step.
     #[cfg(not(target_arch = "wasm32"))]
     fn work_on_tree(&mut self, generations: u64, landing: Landing) {
         let Universe::Unbounded(plane) = &self.board else {
             return;
         };
-        let (plane, chunk_budget) = (plane.clone(), self.chunk_budget);
+        let chunk_budget = match landing {
+            Landing::Hyper(_) => 0,
+            Landing::Jump(_) | Landing::Run => self.chunk_budget,
+        };
+        let plane = plane.clone();
         if self.run_start.is_none() {
             self.run_start = Some(self.current_snapshot());
         }
         let control = Arc::new(StepControl::new(self.tree_node_budget));
         let shared = control.clone();
         let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(async move {
+            let started = std::time::Instant::now();
             let mut tree = plane.into_tree_board(&shared)?;
             tree.advance_within(generations, &shared)?;
-            Ok(Plane::from_tree(tree, chunk_budget))
+            let took = started.elapsed();
+            Ok((Plane::from_tree(tree, chunk_budget), took))
         });
         self.tree_work = Some(TreeWork {
             control,
@@ -231,40 +339,55 @@ impl App {
         });
     }
 
-    /// Puts what a tree did on the board, or says why it stopped short.
+    /// Puts what a tree did on the board, or says why it stopped short, and
+    /// returns how many generations it moved the board on.
     #[cfg(not(target_arch = "wasm32"))]
-    fn land(&mut self, landing: Landing, landed: Result<Plane, Stopped>) {
-        let stopped = match (landed, landing) {
-            (Ok(plane), landing) => {
-                let before = self.board.live_cells_count();
-                self.board = Universe::Unbounded(plane);
-                // The form changed, or the generations between ran unseen.
-                self.settle.reset();
-                self.record_population(before);
-                self.needs_redraw = true;
-                match landing {
-                    Landing::Jump(target) => {
-                        self.epoch = target;
-                        self.last_step = None;
-                        AutoPause::Arrived(target)
-                    }
-                    // The run goes on, now on the tree.
-                    Landing::Run(from) => {
-                        self.epoch = from + 1;
-                        let after = self.board.live_cells_count();
-                        self.last_step = Some((self.epoch, before, after));
-                        return;
-                    }
-                }
-            }
+    fn land(&mut self, landing: Landing, landed: Result<(Plane, Duration), Stopped>) -> u64 {
+        let (plane, took) = match landed {
+            Ok(landed) => landed,
             // Whatever gave up on it has had its say.
-            (Err(Stopped::Cancelled), _) => return,
-            (Err(Stopped::Full), _) => AutoPause::BoardFull,
-            (Err(Stopped::OutOfReach), _) => AutoPause::OutOfReach,
+            Err(Stopped::Cancelled) => return 0,
+            Err(Stopped::Full) => {
+                self.pause_for(AutoPause::BoardFull);
+                return 0;
+            }
+            Err(Stopped::OutOfReach) => {
+                self.pause_for(AutoPause::OutOfReach);
+                return 0;
+            }
         };
+        let (before, from) = (self.board.live_cells_count(), self.epoch);
+        self.board = Universe::Unbounded(plane);
+        // The form changed, or the generations between ran unseen.
+        self.settle.reset();
+        self.record_population(before);
+        self.needs_redraw = true;
+        match landing {
+            Landing::Jump(target) => {
+                self.epoch = target;
+                self.last_step = None;
+                self.pause_for(AutoPause::Arrived(target));
+            }
+            // The run goes on, now on the tree.
+            Landing::Run => {
+                self.epoch += 1;
+                let after = self.board.live_cells_count();
+                self.last_step = Some((self.epoch, before, after));
+            }
+            Landing::Hyper(generations) => {
+                self.epoch += generations as usize;
+                self.last_step = None;
+                self.pace_hyperspeed(took);
+            }
+        }
+        (self.epoch - from) as u64
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pause_for(&mut self, why: AutoPause) {
         self.running = false;
         self.jump_target = None;
-        self.auto_paused = Some(stopped);
+        self.auto_paused = Some(why);
         self.needs_redraw = true;
     }
 
@@ -384,7 +507,7 @@ impl App {
             if self.board.step_within(self.chunk_budget).is_err() {
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.board.finite().is_none() && !was_tree {
-                    self.work_on_tree(1, Landing::Run(self.epoch));
+                    self.work_on_tree(1, Landing::Run);
                     return;
                 }
                 self.running = false;

@@ -87,10 +87,11 @@ impl App {
         self.population_history.clear();
         self.last_step = None;
         // A jump on a tree runs from the board as it was; the next frame starts
-        // it again from this one.
+        // it again from this one. Hyperspeed starts over on the new pattern.
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.tree_work = None;
+            self.hyper_power = None;
         }
     }
 

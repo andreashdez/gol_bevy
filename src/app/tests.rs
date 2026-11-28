@@ -1527,7 +1527,7 @@ fn a_paste_that_is_not_a_pattern_leaves_the_stamp_and_rule_alone() {
 fn finish_jump(app: &mut App) -> usize {
     let mut steps = 0;
     while app.jump_target().is_some() {
-        if app.on_tree() {
+        if app.on_tree().is_some() {
             std::thread::sleep(std::time::Duration::from_millis(1));
             continue;
         }
@@ -1642,15 +1642,15 @@ fn pausing_gives_up_a_jump_on_a_tree_and_an_edit_starts_it_again() {
     let mut app = r_pentomino_plane();
     let start = app.board.snapshot_cells();
     app.jump_by(1 << 40).unwrap();
-    assert!(app.on_tree(), "a tree takes the jump");
+    assert_eq!(app.on_tree(), Some(0), "a tree takes the jump");
     app.toggle_running();
-    assert!(!app.on_tree());
+    assert_eq!(app.on_tree(), None);
     assert_eq!(app.board.snapshot_cells(), start);
     assert_eq!(app.epoch, 0);
     assert_eq!(app.take_auto_paused(), None);
 
     app.jump_by(5000).unwrap();
-    assert!(app.on_tree());
+    assert_eq!(app.on_tree(), Some(0));
     // The jump goes on from the edited board, as it would on chunks.
     app.populate_board(-40, -40);
     app.populate_board(-41, -40);
@@ -1706,7 +1706,7 @@ fn a_run_that_outgrows_the_chunks_carries_on_as_a_tree() {
     app.set_chunk_budget(4);
     app.toggle_running();
     while app.epoch < 600 {
-        if app.on_tree() {
+        if app.on_tree().is_some() {
             std::thread::sleep(std::time::Duration::from_millis(1));
             continue;
         }
@@ -1766,4 +1766,40 @@ fn a_tree_goes_back_to_chunks_once_they_would_hold_it_twice_over() {
     assert_eq!(app.board.live_cells_count(), 60);
     // A change of form starts the comparison over.
     assert_eq!(app.settled(), None);
+}
+
+#[test]
+fn pausing_jumping_or_editing_ends_hyperspeed() {
+    let mut app = unbounded_app();
+    stamp_centered(&mut app, PatternKind::Glider);
+    app.set_max_speed();
+    app.toggle_running();
+    app.enter_hyperspeed();
+    assert_eq!(app.hyperspeed(), Some(10));
+    assert_eq!(app.on_tree(), Some(0), "a step of hyperspeed starts");
+
+    app.toggle_running();
+    assert_eq!(app.on_tree(), None);
+    assert_eq!(app.hyperspeed(), None);
+    assert_eq!(app.epoch, 0, "the step given up on moved nothing");
+
+    app.toggle_running();
+    app.enter_hyperspeed();
+    app.jump_by(100).unwrap();
+    assert_eq!(app.hyperspeed(), None);
+    finish_jump(&mut app);
+    assert_eq!(app.epoch, 100, "no step of hyperspeed overshot the jump");
+
+    app.toggle_running();
+    app.enter_hyperspeed();
+    assert!(app.hyperspeed().is_some());
+    app.populate_board(-50, -50);
+    assert_eq!(app.hyperspeed(), None);
+
+    // Hyperspeed is for the plane alone.
+    let mut finite = App::new(16, 16);
+    finite.set_max_speed();
+    finite.toggle_running();
+    finite.enter_hyperspeed();
+    assert_eq!(finite.hyperspeed(), None);
 }

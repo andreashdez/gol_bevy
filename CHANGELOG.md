@@ -21,7 +21,10 @@ Add a line under Unreleased in the same pull request as the change; see
   in space or time, such as guns and breeders; the status bar says **Jumping** while a
   jump runs. A run that reaches the memory limit carries on in HashLife's form instead of
   pausing, without cell age, and goes back to chunks once the board shrinks to fit half
-  of them. A breeder reaches generation 1,048,576 with over a billion live cells.
+  of them. A breeder reaches generation 1,048,576 with over a billion live cells. At ∞,
+  once a frame runs its whole 1024 generations, the unbounded board turns to hyperspeed:
+  each step runs a power of two generations, doubling while steps are quick, so the
+  counter climbs exponentially, and the status bar shows the step, as in **Running ×2¹⁶**.
 
 ### Fixed
 

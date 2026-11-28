@@ -57,6 +57,8 @@ Speed is shown in generations per second in the toolbar's speed field, for examp
 
 At ∞, each frame runs as many generations as fit in about 8 ms, up to 1024, and leaves the rest of the frame for drawing and input. While it runs, the field shows the rate actually achieved instead of ∞, which depends on the board size and how busy it is; paused, it shows ∞ again. Editing the field starts from ∞ either way.
 
+On an unbounded board in the desktop version, ∞ turns to hyperspeed once a frame runs its whole 1024 generations, which only a board that has settled or repeats itself in space or time allows. Each step then runs a power of two generations on [HashLife](engine.qd#hashlife), off the main thread, starting at 1024: the step doubles while steps take under 4 ms and halves while they take over 16 ms, so the generation counter climbs exponentially and a gun or a breeder reaches generation 2^30 within seconds. The status bar shows the step, as in **Running ×2¹⁶**, and the board shows only the generations steps land on, without [cell age](interface.qd#cell-age). **Pause when settled** doesn't stop hyperspeed, as steps that big can't tell a period. Pausing, leaving ∞, a jump, or an edit ends it.
+
 ### Catching up after a stall
 
 At a fixed speed, a frame that arrives late runs the generations it missed, up to 8 at once. If it falls further behind, for example while you drag the window, the backlog is dropped rather than carried over, so the app never freezes trying to catch up.
