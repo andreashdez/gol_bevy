@@ -4,6 +4,7 @@
 use crate::{
     chunk::{CHUNK_SIZE, Chunk, EMPTY_CHUNK},
     coords::CELL_SIZE,
+    plane::Plane,
     render_plugin::{BoardSprite, CellPalette, CellStyle, SETTLED_AGE, settled_age, texel_offset},
     shared::{MainCamera, RedrawRequested, Simulation, StartupSet, UpdateSet},
     sparse_board::{BlockGrid, CellRect, ChunkKey, DirtyChunks, SparseBoard},
@@ -183,10 +184,11 @@ pub(crate) fn grid_rect(grid: BlockGrid, origin: (i64, i64)) -> Rect {
 }
 
 /// Paints the grid's blocks into `data`, with the rows of texture top down as
-/// usual. `ages` shows each cell's age, and needs blocks of one cell each.
+/// usual. `ages` shows each cell's age, and needs blocks of one cell each and a
+/// plane held as chunks.
 fn paint(
     data: &mut [u8],
-    plane: &SparseBoard,
+    plane: &Plane,
     grid: BlockGrid,
     palette: &CellPalette,
     ages: Option<&PlaneAges>,
@@ -203,7 +205,7 @@ fn paint(
         data[offset..offset + 4].copy_from_slice(&live);
     });
 
-    let Some(ages) = ages else {
+    let (Some(ages), Some(plane)) = (ages, plane.chunks()) else {
         return;
     };
     // Dead cells have their settled colour already, and most of a view is those.
@@ -375,12 +377,16 @@ fn sync_plane(
     let steps = u8::try_from(epoch.saturating_sub(canvas.ages.epoch)).unwrap_or(u8::MAX);
     canvas.ages.epoch = epoch;
     let by_age = style.cell_age.enabled;
-    // Ages need a texel per cell to show, and can't be told apart otherwise.
-    let ages = by_age && grid.level == 0;
+    // Ages need a texel per cell to show, and can't be told apart otherwise, and
+    // only chunks keep which cells changed.
+    let ages = by_age && grid.level == 0 && plane.chunks().is_some();
     if style.cell_age.is_changed() || !ages {
         canvas.ages.chunks.clear();
     }
-    let aged = ages && canvas.ages.update(plane, grid, dirty, steps);
+    let aged = match plane.chunks() {
+        Some(chunks) if ages => canvas.ages.update(chunks, grid, dirty, steps),
+        _ => false,
+    };
     let moved = canvas.grid.replace(grid) != Some(grid);
     // A redraw that changes nothing in view, such as turning the stamp, leaves
     // the texture alone rather than painting it and sending it to the GPU again.
@@ -504,7 +510,7 @@ mod tests {
         };
         let plane = plane_with([(-2, -1), (1, 1), (0, 5), (9, 0)]);
         let mut data = vec![7; 4 * 3 * 4];
-        paint(&mut data, &plane, grid, &palette, None);
+        paint(&mut data, &plane.into(), grid, &palette, None);
 
         let (live, dead) = (color_to_texel(colors.live), color_to_texel(colors.dead));
         for row in 0..3 {
@@ -534,9 +540,40 @@ mod tests {
         };
         let plane = plane_with([(15, 7)]);
         let mut data = vec![0; 2 * 4];
-        paint(&mut data, &plane, grid, &palette, None);
+        paint(&mut data, &plane.into(), grid, &palette, None);
         assert_eq!(texel(&data, grid, 0, 0), color_to_texel(colors.dead));
         assert_eq!(texel(&data, grid, 1, 0), color_to_texel(colors.live));
+    }
+
+    #[test]
+    fn a_tree_paints_the_same_blocks_as_chunks() {
+        let palette = CellPalette::new(Theme::Dark.board(), false);
+        let cells = [
+            (-2, -1),
+            (1, 1),
+            (0, 5),
+            (9, 0),
+            (130, -77),
+            (-64, 63),
+            (-128, -128),
+        ];
+        let chunks = Plane::from(plane_with(cells));
+        let tree = chunks.clone().into_tree();
+        for level in 0..6 {
+            let grid = BlockGrid {
+                left: -128,
+                bottom: -128,
+                level,
+                width: (300 >> level) + 1,
+                height: (220 >> level) + 1,
+            };
+            let painted = |plane: &Plane| {
+                let mut data = vec![0; grid.width * grid.height * 4];
+                paint(&mut data, plane, grid, &palette, None);
+                data
+            };
+            assert_eq!(painted(&tree), painted(&chunks), "level {level}");
+        }
     }
 
     /// The ages after one generation of a blinker across two chunks.
@@ -621,7 +658,7 @@ mod tests {
         let colors = Theme::Dark.board();
         let palette = CellPalette::new(colors, true);
         let mut data = vec![0; 2 * 2 * 4];
-        paint(&mut data, &plane, grid, &palette, Some(&ages));
+        paint(&mut data, &plane.into(), grid, &palette, Some(&ages));
         // Cell (1, 5) died this generation, and its neighbours are all out of view.
         assert_eq!(texel(&data, grid, 0, 1), palette.texel(false, 0));
         let dead = palette.texel(false, settled_age(false));
@@ -636,7 +673,7 @@ mod tests {
         let colors = Theme::Dark.board();
         let palette = CellPalette::new(colors, true);
         let mut data = vec![0; grid.width * grid.height * 4];
-        paint(&mut data, &plane, grid, &palette, Some(&ages));
+        paint(&mut data, &plane.into(), grid, &palette, Some(&ages));
         // Column 64 is cell 0, and the blinker's middle cell stayed alive.
         assert_eq!(texel(&data, grid, 65, 5), palette.texel(false, 0));
         assert_eq!(texel(&data, grid, 63, 5), palette.texel(false, 0));

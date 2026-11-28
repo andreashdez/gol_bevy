@@ -51,7 +51,7 @@ Each generation has a 64-bit fingerprint: the XOR of a fixed key for every cell 
 
 `src/sparse_board.rs` holds `SparseBoard`, a board with no edges, with the same rules and the same kind of live count, fingerprint, and dirty tracking as `Board`.
 
-The app runs on `Universe` from `src/universe.rs`, which is either kind of board and addresses cells with signed coordinates, so the same edits and stepping work on both. What needs edges or a fixed size asks for the finite board and skips the rest.
+The app runs on `Universe` from `src/universe.rs`, which is either kind of board and addresses cells with signed coordinates, so the same edits and stepping work on both. What needs edges or a fixed size asks for the finite board and skips the rest. The unbounded board is a `Plane`, from `src/plane.rs`, which holds its cells as chunks or, natively, as a [HashLife tree](#hashlife), and answers the same questions either way. Cell age needs to know which cells changed, which only chunks keep, so a tree is drawn without it.
 
 `App::set_unbounded` moves the cells onto the plane with the centre of the board at the origin, and choosing edges again moves them back, keeping only the cells that fit the board. Both are ordinary edits: a snapshot records what it takes to bring back the board that took it, so undo can cross between the two and nothing is lost.
 

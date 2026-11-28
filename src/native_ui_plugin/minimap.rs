@@ -6,9 +6,10 @@
 use super::*;
 use crate::{
     coords::CELL_SIZE,
+    plane::Plane,
     plane_view::{grid_rect, view_cells},
     shared::MainCamera,
-    sparse_board::{BlockGrid, CellRect, SparseBoard},
+    sparse_board::{BlockGrid, CellRect},
     universe::Universe,
 };
 use bevy::{asset::uuid::Uuid, image::ImageSampler};
@@ -162,7 +163,7 @@ fn hides_live_cells((min, max): LiveBounds, view: CellRect) -> bool {
 
 /// Alpha for each block of the grid, top row first. Blocks here can be any number
 /// of chunks across, so they only say whether anything lives there.
-fn plane_coverage(plane: &SparseBoard, grid: BlockGrid) -> Vec<u8> {
+fn plane_coverage(plane: &Plane, grid: BlockGrid) -> Vec<u8> {
     let mut alpha = vec![0; grid.width * grid.height];
     plane.for_each_live_block(grid, |col, row| {
         alpha[(grid.height - 1 - row) * grid.width + col] = 255;
@@ -223,7 +224,7 @@ impl MapProgress {
     /// grid it started with, or the map would slide around under the pointer.
     fn redraw_plane(
         &mut self,
-        plane: &SparseBoard,
+        plane: &Plane,
         view: CellRect,
         images: &mut Assets<Image>,
     ) -> Option<PlaneMap> {
@@ -470,7 +471,7 @@ mod tests {
 
     #[test]
     fn plane_blocks_are_drawn_top_row_first() {
-        let mut plane = SparseBoard::default();
+        let mut plane = Plane::default();
         plane.populate(0, 0);
         plane.populate(1 << 40, 1 << 40);
         let grid = BlockGrid::covering(((0, 0), (1 << 40, 1 << 40)), 4);

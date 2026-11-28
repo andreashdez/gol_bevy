@@ -548,6 +548,26 @@ impl TreeBoard {
         self.store.len()
     }
 
+    /// Memory the cells' own nodes take, each counted once however often it
+    /// appears, for keeping undo history within its budget. What steps worked
+    /// out isn't counted: [`compact`](Self::compact) can always let go of it.
+    pub fn bytes(&self) -> usize {
+        fn walk(node: &Node, seen: &mut bevy::platform::collections::HashSet<usize>) {
+            if node.population == 0 || !seen.insert(node.address()) {
+                return;
+            }
+            if let Cells::Inner(children) = &node.cells {
+                for child in children {
+                    walk(child, seen);
+                }
+            }
+        }
+        let mut seen = bevy::platform::collections::HashSet::default();
+        walk(&self.root, &mut seen);
+        // Each node sits behind an `Arc`, with its two counts.
+        seen.len() * (size_of::<Node>() + 2 * size_of::<usize>())
+    }
+
     pub fn population(&self) -> u64 {
         self.root.population
     }

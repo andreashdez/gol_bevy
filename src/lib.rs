@@ -15,6 +15,7 @@ pub mod input_plugin;
 pub mod keybindings;
 pub mod native_ui_plugin;
 pub mod patterns;
+pub mod plane;
 pub mod plane_view;
 pub mod render_plugin;
 pub mod rule;

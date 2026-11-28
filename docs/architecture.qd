@@ -20,6 +20,7 @@ gol-bevy is a Bevy app split into plugins around a plain-Rust core. The core (`a
       - board.rs
       - sparse_board.rs
       - hashlife.rs
+      - plane.rs
       - universe.rs
       - settle.rs
       - patterns.rs
@@ -79,6 +80,7 @@ gol-bevy is a Bevy app split into plugins around a plain-Rust core. The core (`a
 | `board`                 | The finite board: edge modes, and a grid of chunks                            |
 | `sparse_board`          | The unbounded board: a map of the same chunks                                 |
 | `hashlife`              | The unbounded board as a HashLife quadtree, for steps of any power of two generations; native only |
+| `plane`                 | The unbounded board in either form, chunks or a HashLife tree, behind one set of methods |
 | `universe`              | Either kind of board behind signed cell coordinates, and the snapshots undo keeps of them |
 | `settle`                | Noticing a board that repeats, from generation fingerprints                   |
 | `patterns`              | Built-in patterns and RLE reading and writing                                 |
@@ -156,10 +158,12 @@ gol-bevy is a Bevy app split into plugins around a plain-Rust core. The core (`a
         S --> APP[app::App]
         APP --> U[universe::Universe]
         U --> B[board::Board]
-        U --> SB[sparse_board::SparseBoard]
+        U --> PLN[plane::Plane]
+        PLN --> SB[sparse_board::SparseBoard]
+        PLN --> HL[hashlife::TreeBoard]
         APP --> P[patterns]
 
-All plugins share one `Simulation` resource, which owns the `app::App` and with it the board: a `Universe`, which is either a finite `Board` or the unbounded `SparseBoard`. `RenderPlugin` draws the first and `PlaneViewPlugin` the second. The UI and the keyboard call the same `App` methods, so a button and its shortcut always behave alike, and both go through the same undo history.
+All plugins share one `Simulation` resource, which owns the `app::App` and with it the board: a `Universe`, which is either a finite `Board` or the unbounded `Plane`. The plane holds its cells as the chunks of a `SparseBoard`, or, natively, as a HashLife `TreeBoard`, and everything outside it asks the plane rather than its form. `RenderPlugin` draws the finite board and `PlaneViewPlugin` the plane. The UI and the keyboard call the same `App` methods, so a button and its shortcut always behave alike, and both go through the same undo history.
 
 `tests/frame_schedule.rs` builds the same app without a window event loop or a GPU and runs it for a few frames. The plugins' systems are tested one at a time in their own modules; this test checks that, in the order `GolPlugin` gives them, a click on the board draws, is redrawn the next frame, and a click on the palette over the board doesn't reach it.
 

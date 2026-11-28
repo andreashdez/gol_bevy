@@ -1,12 +1,13 @@
 //! The board the app runs on: a finite [`Board`] with edges, or the unbounded
-//! [`SparseBoard`]. Cells have signed coordinates here, so the app has one way to
+//! [`Plane`]. Cells have signed coordinates here, so the app has one way to
 //! address a cell, and a finite board takes only those it has.
 use crate::{
     board::{Board, BoundaryMode, PackedCells},
     patterns::{PatternParseError, RleWriter, read_rle_runs},
+    plane::{Plane, PlaneSnapshot},
     rule::Rule,
     sparse_board::{
-        CellRect, PLANE_CHUNKS_MAX, PLANE_EXPORT_CELLS_MAX, PlaneFull, SparseBoard, SparseSnapshot,
+        CellRect, PLANE_CHUNKS_MAX, PLANE_EXPORT_CELLS_MAX, PlaneFull, SparseBoard,
         UnboundedRuleError,
     },
 };
@@ -14,7 +15,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub enum Universe {
     Finite(Board),
-    Unbounded(SparseBoard),
+    Unbounded(Plane),
 }
 
 /// The cells of an earlier state, and what it takes to bring back the kind of
@@ -27,7 +28,7 @@ pub enum CellSnapshot {
         rows: usize,
         mode: BoundaryMode,
     },
-    Unbounded(SparseSnapshot),
+    Unbounded(PlaneSnapshot),
 }
 
 impl CellSnapshot {
@@ -261,7 +262,7 @@ impl Universe {
                     board.restore_snapshot(&resized.snapshot_cells());
                 }
             }
-            (Self::Unbounded(plane), CellSnapshot::Unbounded(chunks)) => plane.restore(chunks),
+            (Self::Unbounded(plane), CellSnapshot::Unbounded(cells)) => plane.restore(cells),
             (
                 Self::Unbounded(_),
                 CellSnapshot::Finite {
@@ -276,9 +277,9 @@ impl Universe {
                 board.restore_snapshot(&cells);
                 *self = Self::Finite(board);
             }
-            (Self::Finite(_), CellSnapshot::Unbounded(chunks)) => {
-                let mut plane = SparseBoard::default();
-                plane.restore(chunks);
+            (Self::Finite(_), CellSnapshot::Unbounded(cells)) => {
+                let mut plane = Plane::default();
+                plane.restore(cells);
                 *self = Self::Unbounded(plane);
             }
         }
@@ -303,7 +304,7 @@ fn board_cell(board: &Board, x: i64, y: i64) -> Option<(usize, usize)> {
 
 /// A board's cells and rule on the plane, with the board's centre at the origin,
 /// where a canvas centred on the board stays centred on the plane.
-pub fn plane_from_board(board: &Board) -> Result<SparseBoard, UnboundedRuleError> {
+pub fn plane_from_board(board: &Board) -> Result<Plane, UnboundedRuleError> {
     let mut plane = SparseBoard::default();
     plane.set_rule(board.rule())?;
     let (cols, rows) = board.size();
@@ -322,25 +323,28 @@ pub fn plane_from_board(board: &Board) -> Result<SparseBoard, UnboundedRuleError
             cells &= u64::MAX.checked_shl(start + length).unwrap_or(0);
         }
     }
-    Ok(plane)
+    Ok(plane.into())
 }
 
 /// The part of the plane a `cols` × `rows` board centred on the origin can hold.
-pub fn board_from_plane(
-    plane: &SparseBoard,
-    cols: usize,
-    rows: usize,
-    mode: BoundaryMode,
-) -> Board {
+pub fn board_from_plane(plane: &Plane, cols: usize, rows: usize, mode: BoundaryMode) -> Board {
     let mut board = Board::new(cols, rows);
     board.set_rule(plane.rule());
     board.set_boundary_mode(mode);
     // Cells past the board's edges are left out.
-    board.replace_cells(plane.live_cells().filter_map(|(x, y)| {
-        let col = usize::try_from(x.saturating_add((cols / 2) as i64)).ok()?;
-        let row = usize::try_from(y.saturating_add((rows / 2) as i64)).ok()?;
-        Some((col, row))
-    }));
+    let (left, bottom) = (-((cols / 2) as i64), -((rows / 2) as i64));
+    let area = CellRect {
+        left,
+        bottom,
+        width: cols,
+        height: rows,
+    };
+    let mut cells = Vec::new();
+    plane.for_each_live_run_in(area, |x, y, length| {
+        let (col, row) = ((x - left) as usize, (y - bottom) as usize);
+        cells.extend((col..col + length).map(|col| (col, row)));
+    });
+    board.replace_cells(cells);
     board
 }
 
@@ -365,7 +369,7 @@ pub struct PlaneRle {
 
 /// `None` for a plane with no live cells. Walks runs of chunks rather than
 /// laying out the bounding box, which needn't fit in memory.
-pub fn plane_to_rle(plane: &SparseBoard, comment: &str) -> Option<PlaneRle> {
+pub fn plane_to_rle(plane: &Plane, comment: &str) -> Option<PlaneRle> {
     let (min, max) = plane.live_bounds()?;
     let mut writer = RleWriter::default();
     plane.for_each_live_run(|x, y, length| {
@@ -386,9 +390,10 @@ pub fn plane_to_rle(plane: &SparseBoard, comment: &str) -> Option<PlaneRle> {
 pub fn plane_from_rle(
     source: &str,
     origin: (i64, i64),
-) -> Result<(SparseBoard, Option<Rule>), PatternParseError> {
+) -> Result<(Plane, Option<Rule>), PatternParseError> {
     // A run stops only once past the budget, and what it saved has to reopen.
-    plane_within(source, origin, PLANE_EXPORT_CELLS_MAX, 2 * PLANE_CHUNKS_MAX)
+    let (plane, rule) = plane_within(source, origin, PLANE_EXPORT_CELLS_MAX, 2 * PLANE_CHUNKS_MAX)?;
+    Ok((plane.into(), rule))
 }
 
 fn plane_within(
@@ -427,19 +432,21 @@ mod tests {
     use crate::{
         board::{Board, BoundaryMode},
         patterns::PatternParseError,
+        plane::Plane,
         rule::Rule,
-        sparse_board::{SparseBoard, UnboundedRuleError},
+        sparse_board::UnboundedRuleError,
     };
 
-    fn sorted(plane: &SparseBoard) -> Vec<(i64, i64)> {
-        let mut cells: Vec<_> = plane.live_cells().collect();
+    fn sorted(plane: &Plane) -> Vec<(i64, i64)> {
+        let mut cells = Vec::new();
+        plane.for_each_live_run(|x, y, len| cells.extend((0..len as i64).map(|dx| (x + dx, y))));
         cells.sort_unstable();
         cells
     }
 
     #[test]
     fn rle_brings_the_plane_back_where_it_was() {
-        let mut plane = SparseBoard::default();
+        let mut plane = Plane::default();
         plane.set_rule(Rule::parse("B36/S23").unwrap()).unwrap();
         let far = 1i64 << 40;
         for cell in [
@@ -464,14 +471,14 @@ mod tests {
 
     #[test]
     fn an_empty_plane_has_no_rle() {
-        assert_eq!(plane_to_rle(&SparseBoard::default(), ""), None);
+        assert_eq!(plane_to_rle(&Plane::default(), ""), None);
     }
 
     #[test]
     fn rle_stops_at_the_limits_of_the_plane_before_expanding_a_run() {
-        let too_long = |result: Result<_, PatternParseError>| {
+        fn too_long<T>(result: Result<T, PatternParseError>) -> bool {
             matches!(result, Err(PatternParseError::PlaneTooLarge))
-        };
+        }
         let run = "x = 90000000000, y = 1\n90000000000o!";
         assert!(too_long(plane_from_rle(run, (0, 0))));
 
@@ -511,7 +518,7 @@ mod tests {
     }
 
     fn unbounded() -> Universe {
-        Universe::Unbounded(SparseBoard::default())
+        Universe::Unbounded(Plane::default())
     }
 
     #[test]
@@ -644,7 +651,7 @@ mod tests {
 
     #[test]
     fn a_board_keeps_only_the_cells_that_fit() {
-        let mut plane = SparseBoard::default();
+        let mut plane = Plane::default();
         for (x, y) in [
             (0, 0),
             (-4, -4),

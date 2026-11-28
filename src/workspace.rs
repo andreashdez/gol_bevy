@@ -363,7 +363,7 @@ mod tests {
         let Universe::Unbounded(plane) = &app.board else {
             panic!("the board is unbounded");
         };
-        let mut cells: Vec<_> = plane.live_cells().collect();
+        let mut cells: Vec<_> = plane.chunks().unwrap().live_cells().collect();
         cells.sort_unstable();
         cells
     }

@@ -365,7 +365,7 @@ fn a_seed_repeats_on_the_plane() {
         app.set_randomize_settings(RandomizeSettings::new(50, Some(seed)).unwrap());
         app.randomize_board();
         let mut cells: Vec<_> = match &app.board {
-            Universe::Unbounded(plane) => plane.live_cells().collect(),
+            Universe::Unbounded(plane) => plane.chunks().unwrap().live_cells().collect(),
             Universe::Finite(_) => panic!("the board is unbounded"),
         };
         cells.sort_unstable();
