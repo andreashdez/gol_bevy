@@ -90,7 +90,7 @@ impl App {
         // it again from this one.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.tree_jump = None;
+            self.tree_work = None;
         }
     }
 

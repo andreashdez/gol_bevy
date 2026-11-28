@@ -25,7 +25,7 @@ A reset is itself an [undoable edit](editing.qd#undo-and-redo): undo returns to 
 
 **Jump to a generation** steps forward a number of generations, or runs to a generation number, without watching every one go by. Open it with .keybinding {G} or by clicking the generation counter in the status bar, then choose **Step forward** with a count, or **Run to** with a generation ahead of the current one. Counts may be grouped, as in `1,000,000`.
 
-The dialog closes and the board runs as fast as each frame allows, whatever the speed is set to: about 8 ms of stepping per frame, with no cap on how many generations that is. It pauses on the generation it was going to, with a notice. Pausing stops it early, and pressing Play afterwards runs on at the set speed. A jump is part of the run, so **Reset to start** goes back to where it began, and on an unbounded board it pauses at the memory limit like any run.
+The dialog closes and the board runs as fast as each frame allows, whatever the speed is set to: about 8 ms of stepping per frame, with no cap on how many generations that is. It pauses on the generation it was going to, with a notice. Pausing stops it early, and pressing Play afterwards runs on at the set speed. A jump is part of the run, so **Reset to start** goes back to where it began, and on an unbounded board it meets the [memory limit](#memory-on-the-unbounded-board) as any run does.
 
 Once the board [settles](#when-the-board-settles), a jump doesn't step the cycles that are left: each brings back the same board, so it skips whole cycles and steps only the few generations of the last one. A board that has gone still or repeats arrives at once, even a billion generations on. **Pause when settled** doesn't stop a jump.
 
@@ -107,4 +107,10 @@ All three are saved between runs. Unlike the rule, switching between **Wrap** an
 
 Moving to or from **Unbounded** is an edit, because leaving keeps only the cells that fit the board. Undo brings the rest back, with the board you left.
 
-Memory still runs out on an unbounded board, so a run pauses with a notice, and the board stays as it was, when the next generation would take it past 1,048,576 chunks of 64 × 64 cells. The cells of that many chunks take half a gigabyte, but the app needs more than that around them: a board at the limit uses about 0.9 GB, about 1.5 GB while it runs, and up to about 2.2 GB once a run has changed every chunk of the board **Reset to start** returns to. Clearing, undoing, or erasing enough to free chunks lets it carry on. Anything that sends out gliders never repeats, so **Pause when settled** won't trigger.
+### Memory on the unbounded board
+
+Memory still runs out on an unbounded board. The board holds its cells in chunks of 64 × 64, and a generation may not take it past 1,048,576 of them. The cells of that many chunks take half a gigabyte, but the app needs more than that around them: a board at the limit uses about 0.9 GB, about 1.5 GB while it runs, and up to about 2.2 GB once a run has changed every chunk of the board **Reset to start** returns to.
+
+In the desktop version, a run that reaches the limit carries on in [HashLife](engine.qd#hashlife)'s form instead. The generation that would have passed it is worked out off the main thread, which can take a moment, and then the run goes on. Patterns that repeat in space or time, as most of those that grow for ever do, take far less memory that way, so a breeder or a field of guns runs on long after the chunks would have run out. HashLife has no record of which cells changed, so the board shows no [cell age](interface.qd#cell-age) meanwhile. Once the board has shrunk enough to fit half the chunks, it goes back to them.
+
+If HashLife would need more than its own memory, about 1.2 GB, as a chaotic pattern that size would, the run pauses with a notice and the board stays as it was. The web version always pauses at the chunk limit. Clearing, undoing, or erasing enough to free room lets the run carry on. Anything that sends out gliders never repeats, so **Pause when settled** won't trigger.

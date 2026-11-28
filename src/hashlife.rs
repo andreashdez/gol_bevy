@@ -519,6 +519,13 @@ impl TreeBoard {
 
     /// The chunk plane's cells and rule.
     pub fn from_sparse(board: &SparseBoard) -> Self {
+        Self::from_sparse_within(board, &StepControl::new(usize::MAX))
+            .expect("nothing to give up on and no budget to outgrow")
+    }
+
+    /// [`from_sparse`](Self::from_sparse), unless `control` gives up on it or
+    /// the cells need more nodes than its budget, as a chaotic plane would.
+    pub fn from_sparse_within(board: &SparseBoard, control: &StepControl) -> Result<Self, Stopped> {
         let mut tree = Self::new(board.rule()).expect("the plane refuses births from nothing");
         let mut keys: Vec<ChunkKey> = board.chunks().map(|(key, _)| key).collect();
         let fits = |level: u8| {
@@ -532,9 +539,9 @@ impl TreeBoard {
             .find(|&level| fits(level))
             .expect("the plane reaches no further than the largest root");
         let half = -(1i64 << (level - 1));
-        tree.root = tree.build(board, level, (half, half), &mut keys);
+        tree.root = tree.build(board, level, (half, half), &mut keys, control)?;
         tree.shrink();
-        tree
+        Ok(tree)
     }
 
     /// The node of `level` at `origin`, holding the chunks of `keys`, which all
@@ -545,13 +552,15 @@ impl TreeBoard {
         level: u8,
         (x, y): (i64, i64),
         keys: &mut [ChunkKey],
-    ) -> Arc<Node> {
+        control: &StepControl,
+    ) -> Built {
         if keys.is_empty() {
-            return self.store.empty(level);
+            return Ok(self.store.empty(level));
         }
         if level == CHUNK_LEVEL {
+            self.store.halt(control)?;
             let chunk = board.chunk(keys[0]).expect("the key came from the plane");
-            return self.chunk_part(chunk, CHUNK_LEVEL, 0, 0);
+            return Ok(self.chunk_part(chunk, CHUNK_LEVEL, 0, 0));
         }
         let half = 1i64 << (level - 1);
         let quadrant = |&(cx, cy): &ChunkKey| {
@@ -560,14 +569,18 @@ impl TreeBoard {
         };
         keys.sort_unstable_by_key(quadrant);
         let mut rest = keys;
-        let children = std::array::from_fn(|q| {
+        let mut children = Vec::with_capacity(4);
+        for q in 0..4 {
             let count = rest.iter().take_while(|key| quadrant(key) == q).count();
             let (inside, after) = std::mem::take(&mut rest).split_at_mut(count);
             rest = after;
             let origin = (x + (q & 1) as i64 * half, y + (q >> 1) as i64 * half);
-            self.build(board, level - 1, origin, inside)
-        });
-        self.store.join(children)
+            children.push(self.build(board, level - 1, origin, inside, control)?);
+        }
+        let Ok(children) = <[Arc<Node>; 4]>::try_from(children) else {
+            unreachable!("a node has four quadrants");
+        };
+        Ok(self.store.join(children))
     }
 
     /// The node of `level` at column `x` and row `y` of a chunk.
@@ -616,6 +629,14 @@ impl TreeBoard {
     /// need, so memory falls back to what the pattern itself takes.
     pub fn compact(&mut self) {
         self.move_to(Store::new(self.store.rule));
+    }
+
+    /// A copy of the cells in a table of their own, holding nothing else, for a
+    /// snapshot that mustn't keep everything this board's table made alive.
+    pub fn compacted(&self) -> Self {
+        let mut copy = self.clone();
+        copy.compact();
+        copy
     }
 
     fn move_to(&mut self, store: Store) {
@@ -1515,6 +1536,35 @@ mod tests {
             board.step();
         }
         assert_eq!(tree_cells(&tree), sorted(board.live_cells()));
+    }
+
+    #[test]
+    fn building_a_tree_too_big_for_its_budget_stops() {
+        let mut rng = fastrand::Rng::with_seed(17);
+        let board = plane(soup(&mut rng, 3000, (0, 0), 400), Rule::LIFE);
+        assert_eq!(
+            TreeBoard::from_sparse_within(&board, &StepControl::new(200)).err(),
+            Some(Stopped::Full)
+        );
+        let given_up = StepControl::new(usize::MAX);
+        given_up.cancel();
+        assert_eq!(
+            TreeBoard::from_sparse_within(&board, &given_up).err(),
+            Some(Stopped::Cancelled)
+        );
+        let tree = TreeBoard::from_sparse_within(&board, &StepControl::new(usize::MAX)).unwrap();
+        assert_eq!(tree_cells(&tree), sorted(board.live_cells()));
+    }
+
+    #[test]
+    fn a_compacted_copy_keeps_its_cells_and_nothing_else() {
+        let mut rng = fastrand::Rng::with_seed(19);
+        let mut tree = TreeBoard::from_sparse(&plane(soup(&mut rng, 600, (0, 0), 40), Rule::LIFE));
+        tree.advance(500).unwrap();
+        let copy = tree.compacted();
+        assert!(copy.node_count() < tree.node_count());
+        assert_eq!(tree_cells(&copy), tree_cells(&tree));
+        assert_eq!(copy.fingerprint(), tree.fingerprint());
     }
 
     #[test]

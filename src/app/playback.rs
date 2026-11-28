@@ -8,7 +8,7 @@ use std::{collections::VecDeque, fmt};
 #[cfg(not(target_arch = "wasm32"))]
 use {
     crate::{
-        hashlife::{StepControl, Stopped, TREE_NODES_MAX},
+        hashlife::{StepControl, Stopped},
         plane::Plane,
         universe::Universe,
     },
@@ -68,26 +68,37 @@ impl fmt::Display for JumpError {
     }
 }
 
-/// A jump running on a tree on another thread, and the generation it lands on.
+/// What a tree working off the main thread does once it finishes.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) struct TreeJump {
+#[derive(Debug, Clone, Copy)]
+enum Landing {
+    /// Ends a jump on this generation.
+    Jump(usize),
+    /// Carries a run past the chunk budget onto the tree, a generation on from
+    /// this one.
+    Run(usize),
+}
+
+/// Work on a tree on another thread, and what it lands as.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct TreeWork {
     control: Arc<StepControl>,
     task: Task<Result<Plane, Stopped>>,
-    target: usize,
+    landing: Landing,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Drop for TreeJump {
+impl Drop for TreeWork {
     fn drop(&mut self) {
         self.control.cancel();
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl fmt::Debug for TreeJump {
+impl fmt::Debug for TreeWork {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TreeJump")
-            .field("target", &self.target)
+        f.debug_struct("TreeWork")
+            .field("landing", &self.landing)
             .field("done", &self.control.done())
             .finish_non_exhaustive()
     }
@@ -104,7 +115,7 @@ impl App {
         self.jump_target = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.tree_jump = None;
+            self.tree_work = None;
         }
         self.needs_redraw = true;
     }
@@ -152,81 +163,127 @@ impl App {
         std::mem::take(&mut self.jump_requested)
     }
 
-    /// Whether this frame's part of a jump is a tree's: starting it, waiting on
-    /// it, or landing it. Natively, a jump on the unbounded board with more than
-    /// [`TREE_JUMP_MIN`] generations to go runs on a HashLife tree off the main
-    /// thread, built there from a copy of the board, so the board stays as it
-    /// was until the tree lands and pausing leaves nothing to undo.
+    /// Whether this frame belongs to a tree working off the main thread:
+    /// starting a long jump on one, waiting on one, or landing what it did.
+    /// Natively, a jump on the unbounded board with more than
+    /// [`TREE_JUMP_MIN`] generations to go runs on a HashLife tree, built there
+    /// from a copy of the board, so the board stays as it was until the tree
+    /// lands and pausing leaves nothing to undo.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn jump_on_tree(&mut self) -> bool {
-        if let Some(jump) = &mut self.tree_jump {
-            let Some(result) = check_ready(&mut jump.task) else {
+    pub fn on_tree(&mut self) -> bool {
+        if let Some(work) = &mut self.tree_work {
+            let Some(result) = check_ready(&mut work.task) else {
                 return true;
             };
-            let target = jump.target;
-            self.tree_jump = None;
-            self.land_tree_jump(target, result);
+            let landing = work.landing;
+            self.tree_work = None;
+            self.land(landing, result);
             return true;
         }
         let Some(target) = self.jump_target() else {
             return false;
         };
-        let Universe::Unbounded(plane) = &self.board else {
-            return false;
-        };
         let generations = target - self.epoch;
-        if generations <= TREE_JUMP_MIN {
+        if self.board.finite().is_some() || generations <= TREE_JUMP_MIN {
             return false;
         }
+        self.work_on_tree(generations as u64, Landing::Jump(target));
+        true
+    }
+
+    /// Whether a tree is working off the main thread, so no generation may run
+    /// on the board meanwhile.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tree_working(&self) -> bool {
+        self.tree_work.is_some()
+    }
+
+    /// The web build has no trees.
+    #[cfg(target_arch = "wasm32")]
+    pub fn tree_working(&self) -> bool {
+        false
+    }
+
+    /// Runs `generations` of the unbounded board on a tree in Bevy's async
+    /// compute pool. The tree is built there, within its budget, from a copy of
+    /// the plane, and lands as chunks if they would take at most half the chunk
+    /// budget.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn work_on_tree(&mut self, generations: u64, landing: Landing) {
+        let Universe::Unbounded(plane) = &self.board else {
+            return;
+        };
         let (plane, chunk_budget) = (plane.clone(), self.chunk_budget);
         if self.run_start.is_none() {
             self.run_start = Some(self.current_snapshot());
         }
-        let control = Arc::new(StepControl::new(TREE_NODES_MAX));
+        let control = Arc::new(StepControl::new(self.tree_node_budget));
         let shared = control.clone();
         let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(async move {
-            let mut tree = plane.into_tree_board();
-            tree.advance_within(generations as u64, &shared)?;
+            let mut tree = plane.into_tree_board(&shared)?;
+            tree.advance_within(generations, &shared)?;
             Ok(Plane::from_tree(tree, chunk_budget))
         });
-        self.tree_jump = Some(TreeJump {
+        self.tree_work = Some(TreeWork {
             control,
             task,
-            target,
+            landing,
         });
-        true
     }
 
-    /// Puts a tree's jump on the board, or says why it stopped short.
+    /// Puts what a tree did on the board, or says why it stopped short.
     #[cfg(not(target_arch = "wasm32"))]
-    fn land_tree_jump(&mut self, target: usize, landed: Result<Plane, Stopped>) {
-        let stopped = match landed {
-            Ok(plane) => {
+    fn land(&mut self, landing: Landing, landed: Result<Plane, Stopped>) {
+        let stopped = match (landed, landing) {
+            (Ok(plane), landing) => {
                 let before = self.board.live_cells_count();
                 self.board = Universe::Unbounded(plane);
-                self.epoch = target;
-                // The generations between ran on the tree, unseen.
+                // The form changed, or the generations between ran unseen.
                 self.settle.reset();
-                self.last_step = None;
-                if self.population_history.is_empty() {
-                    self.population_history.push_back(before);
+                self.record_population(before);
+                self.needs_redraw = true;
+                match landing {
+                    Landing::Jump(target) => {
+                        self.epoch = target;
+                        self.last_step = None;
+                        AutoPause::Arrived(target)
+                    }
+                    // The run goes on, now on the tree.
+                    Landing::Run(from) => {
+                        self.epoch = from + 1;
+                        let after = self.board.live_cells_count();
+                        self.last_step = Some((self.epoch, before, after));
+                        return;
+                    }
                 }
-                if self.population_history.len() == POPULATION_HISTORY {
-                    self.population_history.pop_front();
-                }
-                self.population_history
-                    .push_back(self.board.live_cells_count());
-                AutoPause::Arrived(target)
             }
             // Whatever gave up on it has had its say.
-            Err(Stopped::Cancelled) => return,
-            Err(Stopped::Full) => AutoPause::BoardFull,
-            Err(Stopped::OutOfReach) => AutoPause::OutOfReach,
+            (Err(Stopped::Cancelled), _) => return,
+            (Err(Stopped::Full), _) => AutoPause::BoardFull,
+            (Err(Stopped::OutOfReach), _) => AutoPause::OutOfReach,
         };
         self.running = false;
         self.jump_target = None;
         self.auto_paused = Some(stopped);
         self.needs_redraw = true;
+    }
+
+    /// Adds the live cells now to the run's population, after `before` if the
+    /// run has none yet.
+    fn record_population(&mut self, before: usize) {
+        if self.population_history.is_empty() {
+            self.population_history.push_back(before);
+        }
+        if self.population_history.len() == POPULATION_HISTORY {
+            self.population_history.pop_front();
+        }
+        self.population_history
+            .push_back(self.board.live_cells_count());
+    }
+
+    /// Whether the board is the unbounded one held as a tree.
+    fn on_tree_form(&self) -> bool {
+        matches!(&self.board, crate::universe::Universe::Unbounded(plane) if plane.chunks().is_none())
     }
 
     pub fn tick_rate_ms(&self) -> u64 {
@@ -305,35 +362,57 @@ impl App {
         self.chunk_budget = chunks;
     }
 
+    #[cfg(test)]
+    pub fn set_tree_node_budget(&mut self, nodes: usize) {
+        self.tree_node_budget = nodes;
+    }
+
     /// Runs a generation, unless it would take the unbounded board past what a
     /// run may use: then playback pauses and the board stays as it was, until an
-    /// edit makes room.
+    /// edit makes room. Natively, a run that outgrows the chunks carries on as a
+    /// tree, built off the main thread, if the tree can hold it; and a tree that
+    /// has shrunk to fit half the chunks goes back to them.
     pub fn increment_epoch(&mut self) {
+        if self.tree_working() {
+            return;
+        }
         if let Some(res) = self.epoch.checked_add(1) {
             let start = self.run_start.is_none().then(|| self.current_snapshot());
             let before = self.board.live_cells_count();
             let fingerprint = self.board.fingerprint();
+            let was_tree = self.on_tree_form();
             if self.board.step_within(self.chunk_budget).is_err() {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.board.finite().is_none() && !was_tree {
+                    self.work_on_tree(1, Landing::Run(self.epoch));
+                    return;
+                }
                 self.running = false;
                 self.auto_paused = Some(AutoPause::BoardFull);
                 return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Universe::Unbounded(plane) = &mut self.board
+                && plane.chunks().is_none()
+                && plane.live_cells_count() <= self.chunk_budget / 2
+            {
+                // Each live cell needs a chunk at most, so this many fit.
+                *plane = std::mem::take(plane).into_chunks();
             }
             if start.is_some() {
                 self.run_start = start;
             }
             self.epoch = res;
             self.last_step = Some((res, before, self.board.live_cells_count()));
-            if self.population_history.is_empty() {
-                self.population_history.push_back(before);
-            }
-            if self.population_history.len() == POPULATION_HISTORY {
-                self.population_history.pop_front();
-            }
-            self.population_history
-                .push_back(self.board.live_cells_count());
-            let settled = self
-                .settle
-                .record(fingerprint, self.board.fingerprint(), res);
+            self.record_population(before);
+            // Fingerprints only compare within one form.
+            let settled = if self.on_tree_form() == was_tree {
+                self.settle
+                    .record(fingerprint, self.board.fingerprint(), res)
+            } else {
+                self.settle.reset();
+                None
+            };
             if let Some(target) = self.jump_target() {
                 if let Some(cycle) = self.settle.settled() {
                     self.skip_cycles(cycle, target);
@@ -405,7 +484,7 @@ impl App {
             // the next frame starts it again from this count.
             #[cfg(not(target_arch = "wasm32"))]
             {
-                self.tree_jump = None;
+                self.tree_work = None;
             }
             self.needs_redraw = true;
         }

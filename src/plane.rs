@@ -5,7 +5,7 @@
 //! form.
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::hashlife::TreeBoard;
+use crate::hashlife::{StepControl, Stopped, TREE_NODES_MAX, TreeBoard};
 use crate::{
     rule::Rule,
     sparse_board::{
@@ -98,6 +98,16 @@ impl Plane {
         }
     }
 
+    /// The form and its size, for the diagnostics: chunks, or a tree's nodes,
+    /// which are cheaper to count than the chunks it would take.
+    pub fn form_label(&self) -> String {
+        match self {
+            Self::Chunks(board) => format!("{} chunks", board.chunk_count()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Tree(plane) => format!("HashLife, {} nodes", plane.tree.node_count()),
+        }
+    }
+
     /// The same cells and rule as a tree.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn into_tree(self) -> Self {
@@ -119,13 +129,14 @@ impl Plane {
         }
     }
 
-    /// The cells and rule as a tree to step, from chunks if need be. Natively
+    /// The cells and rule as a tree to step, from chunks if need be, unless
+    /// `control` gives up or the cells need more nodes than it allows. Natively
     /// only, and best off the main thread for a large plane.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn into_tree_board(self) -> TreeBoard {
+    pub fn into_tree_board(self, control: &StepControl) -> Result<TreeBoard, Stopped> {
         match self {
-            Self::Chunks(board) => TreeBoard::from_sparse(&board),
-            Self::Tree(plane) => plane.tree,
+            Self::Chunks(board) => TreeBoard::from_sparse_within(&board, control),
+            Self::Tree(plane) => Ok(plane.tree),
         }
     }
 
@@ -228,15 +239,19 @@ impl Plane {
     }
 
     /// Runs a generation unless chunks would end up more than `max_chunks`, or
-    /// a tree's cells out of reach: then nothing changes. Returns whether any
-    /// cell changed.
+    /// a tree's table more than its budget even once compacted, or its cells
+    /// out of reach: then nothing changes. Returns whether any cell changed.
     pub fn step_within(&mut self, max_chunks: usize) -> Result<bool, PlaneFull> {
         match self {
             Self::Chunks(board) => board.step_within(max_chunks),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Tree(plane) => {
                 let before = plane.tree.fingerprint();
-                plane.tree.advance(1).map_err(|_| PlaneFull)?;
+                let control = StepControl::new(TREE_NODES_MAX);
+                plane
+                    .tree
+                    .advance_within(1, &control)
+                    .map_err(|_| PlaneFull)?;
                 let changed = plane.tree.fingerprint() != before;
                 Ok(plane.changed(changed))
             }
@@ -311,8 +326,9 @@ impl Plane {
     pub fn snapshot(&self) -> PlaneSnapshot {
         match self {
             Self::Chunks(board) => PlaneSnapshot::Chunks(board.snapshot()),
+            // In a table of its own, so it holds on to its cells and no more.
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Tree(plane) => PlaneSnapshot::Tree(plane.tree.clone()),
+            Self::Tree(plane) => PlaneSnapshot::Tree(plane.tree.compacted()),
         }
     }
 

@@ -279,13 +279,25 @@ fn blinker_on_a_chunk_edge(app: &mut App) {
     }
 }
 
+/// Waits for a tree working off the main thread, as frames would.
+fn wait_for_tree(app: &mut App) {
+    while app.tree_working() {
+        app.on_tree();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 #[test]
-fn a_generation_past_the_budget_stops_the_run_until_something_frees_chunks() {
+fn a_generation_past_both_budgets_stops_the_run_until_something_frees_chunks() {
     let mut app = unbounded_app();
     blinker_on_a_chunk_edge(&mut app);
     app.chunk_budget = 1;
+    // Too small a tree for even an empty plane, so the run has nowhere to go.
+    app.set_tree_node_budget(1);
     app.toggle_running();
     app.increment_epoch();
+    assert!(app.tree_working(), "a tree tries to carry the run on");
+    wait_for_tree(&mut app);
     assert_eq!(app.epoch, 0, "no generation ran");
     assert!(app.board.is_alive(63, 1) && !app.board.is_alive(64, 2));
     assert!(!app.is_running());
@@ -299,8 +311,10 @@ fn a_generation_past_the_budget_stops_the_run_until_something_frees_chunks() {
     // Playing or stepping again can't get past it.
     app.toggle_running();
     app.increment_epoch();
+    wait_for_tree(&mut app);
     assert!(!app.is_running());
     app.increment_epoch();
+    wait_for_tree(&mut app);
     assert_eq!(app.epoch, 0);
     assert_eq!(app.take_auto_paused(), Some(AutoPause::BoardFull));
 
@@ -1513,7 +1527,7 @@ fn a_paste_that_is_not_a_pattern_leaves_the_stamp_and_rule_alone() {
 fn finish_jump(app: &mut App) -> usize {
     let mut steps = 0;
     while app.jump_target().is_some() {
-        if app.jump_on_tree() {
+        if app.on_tree() {
             std::thread::sleep(std::time::Duration::from_millis(1));
             continue;
         }
@@ -1628,15 +1642,15 @@ fn pausing_gives_up_a_jump_on_a_tree_and_an_edit_starts_it_again() {
     let mut app = r_pentomino_plane();
     let start = app.board.snapshot_cells();
     app.jump_by(1 << 40).unwrap();
-    assert!(app.jump_on_tree(), "a tree takes the jump");
+    assert!(app.on_tree(), "a tree takes the jump");
     app.toggle_running();
-    assert!(!app.jump_on_tree());
+    assert!(!app.on_tree());
     assert_eq!(app.board.snapshot_cells(), start);
     assert_eq!(app.epoch, 0);
     assert_eq!(app.take_auto_paused(), None);
 
     app.jump_by(5000).unwrap();
-    assert!(app.jump_on_tree());
+    assert!(app.on_tree());
     // The jump goes on from the edited board, as it would on chunks.
     app.populate_board(-40, -40);
     app.populate_board(-41, -40);
@@ -1647,8 +1661,8 @@ fn pausing_gives_up_a_jump_on_a_tree_and_an_edit_starts_it_again() {
     assert_eq!(app.board.live_cells_count(), 116);
 }
 
-#[test]
-fn a_jump_that_outgrows_the_chunks_stays_a_tree_and_runs_on() {
+/// The Gosper gun on the plane, which adds a glider every 30 generations.
+fn gun_plane() -> App {
     let mut app = unbounded_app();
     let gun = Pattern::builtins()
         .into_iter()
@@ -1657,20 +1671,99 @@ fn a_jump_that_outgrows_the_chunks_stays_a_tree_and_runs_on() {
     for &(x, y) in &gun.cells {
         app.populate_board(x as i64, -(y as i64));
     }
+    app
+}
+
+fn is_tree(app: &App) -> bool {
+    matches!(&app.board, Universe::Unbounded(plane) if plane.chunks().is_none())
+}
+
+#[test]
+fn a_jump_that_outgrows_the_chunks_stays_a_tree_and_runs_on() {
+    let mut app = gun_plane();
     let gun_cells = app.board.live_cells_count();
     app.set_chunk_budget(8);
     app.jump_by(30 * 100).unwrap();
     finish_jump(&mut app);
     assert_eq!(app.take_auto_paused(), Some(AutoPause::Arrived(3000)));
-    let Universe::Unbounded(plane) = &app.board else {
-        panic!("the board is unbounded");
-    };
     assert!(
-        plane.chunks().is_none(),
+        is_tree(&app),
         "a hundred gliders need far more than 8 chunks"
     );
     // The gun is back as it was, with one more glider every 30 generations.
     assert_eq!(app.board.live_cells_count(), gun_cells + 5 * 100);
     app.increment_epoch();
     assert_eq!(app.epoch, 3001);
+}
+
+#[test]
+fn a_run_that_outgrows_the_chunks_carries_on_as_a_tree() {
+    let mut app = gun_plane();
+    let mut stepped = app.board.clone();
+    for _ in 0..600 {
+        stepped.step_within(usize::MAX).unwrap();
+    }
+    app.set_chunk_budget(4);
+    app.toggle_running();
+    while app.epoch < 600 {
+        if app.on_tree() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        }
+        app.increment_epoch();
+    }
+    assert!(app.is_running(), "running past the chunks doesn't pause");
+    assert_eq!(app.take_auto_paused(), None);
+    assert!(is_tree(&app));
+    let cells = |board: &Universe| {
+        let mut cells = Vec::new();
+        board.for_each_live_run_in(
+            CellRect {
+                left: -1000,
+                bottom: -1000,
+                width: 2000,
+                height: 2000,
+            },
+            |x, y, len| cells.extend((0..len as i64).map(|dx| (x + dx, y))),
+        );
+        cells.sort_unstable();
+        cells
+    };
+    assert_eq!(cells(&app.board), cells(&stepped));
+    // Reset to start goes back to before the run, across the change of form.
+    assert!(app.reset_to_start());
+    assert!(!is_tree(&app));
+    assert_eq!(app.epoch, 0);
+}
+
+#[test]
+fn a_tree_goes_back_to_chunks_once_they_would_hold_it_twice_over() {
+    let mut app = unbounded_app();
+    // Blinkers far apart, a chunk each, which settle at once with period 2.
+    for k in 0..20 {
+        for dx in 0..3 {
+            app.populate_board(k * 1000 + dx, 0);
+        }
+    }
+    let into_tree = |app: &mut App| {
+        let Universe::Unbounded(plane) = &mut app.board else {
+            panic!("the board is unbounded");
+        };
+        *plane = std::mem::take(plane).into_tree();
+    };
+    into_tree(&mut app);
+    app.set_chunk_budget(100);
+    for _ in 0..4 {
+        app.increment_epoch();
+    }
+    assert!(is_tree(&app), "60 cells could need more than 50 chunks");
+    // Fingerprints of the tree's cells notice the board repeating, as chunks' do.
+    assert_eq!(app.settled().map(|settled| settled.period), Some(2));
+
+    app.set_chunk_budget(120);
+    app.increment_epoch();
+    assert!(!is_tree(&app));
+    assert_eq!(app.board.live_cells_count(), 60);
+    // A change of form starts the comparison over.
+    assert_eq!(app.settled(), None);
 }

@@ -16,11 +16,12 @@ Add a line under Unreleased in the same pull request as the change; see
 - **GIF of the view**: on an unbounded board with nothing selected, **Area** in Export
   chooses between the area the run fills and **This view**, which records the cells on
   screen, whatever passes through them.
-- **Long jumps on the unbounded board run on HashLife**, off the main thread, in the
-  desktop version. A jump of more than 1024 generations lands at once for patterns that
-  repeat in space or time, such as guns and breeders, and the board can then hold far more
-  than the memory limit allowed before: a breeder at generation 1,048,576 has over a
-  billion live cells. The status bar says **Jumping** while a jump runs.
+- **HashLife on the unbounded board**, in the desktop version. A jump of more than 1024
+  generations runs on it off the main thread, and lands at once for patterns that repeat
+  in space or time, such as guns and breeders; the status bar says **Jumping** while a
+  jump runs. A run that reaches the memory limit carries on in HashLife's form instead of
+  pausing, without cell age, and goes back to chunks once the board shrinks to fit half
+  of them. A breeder reaches generation 1,048,576 with over a billion live cells.
 
 ### Fixed
 

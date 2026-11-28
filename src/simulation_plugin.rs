@@ -57,20 +57,24 @@ fn run_due_steps(sim: &mut Simulation, delta: Duration, max_speed_budget: Durati
         return 0;
     }
 
-    let jumping = sim.app.jump_target().is_some();
-    // A long jump on the unbounded board runs on a tree off the main thread,
-    // and the frame only checks on it.
+    // A tree working off the main thread, on a long jump or a run past the
+    // chunk budget, holds the board until it lands; the frame only checks on it.
     #[cfg(not(target_arch = "wasm32"))]
-    if jumping && sim.app.jump_on_tree() {
+    if sim.app.on_tree() {
         sim.accumulator = Duration::ZERO;
         return 0;
     }
+    let jumping = sim.app.jump_target().is_some();
     if jumping || sim.app.is_max_speed() {
         sim.accumulator = Duration::ZERO;
         let started = Instant::now();
         let mut steps = 0;
         loop {
             step(sim);
+            // A generation that outgrew the chunks went to a tree instead.
+            if sim.app.tree_working() {
+                return steps;
+            }
             steps += 1;
             // A step can pause the board by settling it, or by ending a jump.
             if (!jumping && steps == MAX_SPEED_STEPS_PER_FRAME)
@@ -93,6 +97,10 @@ fn run_due_steps(sim: &mut Simulation, delta: Duration, max_speed_budget: Durati
             break;
         }
         step(sim);
+        if sim.app.tree_working() {
+            sim.accumulator = Duration::ZERO;
+            break;
+        }
         sim.accumulator -= tick;
         steps += 1;
     }
@@ -163,15 +171,20 @@ mod tests {
             sim.app.populate_board(63, y);
         }
         sim.app.set_chunk_budget(1);
+        sim.app.set_tree_node_budget(1);
         sim.app.set_max_speed();
         let mut world = World::new();
         world.insert_resource(sim);
         world.init_resource::<Time>();
         world.init_resource::<EditFeedback>();
-        world.run_system_once(super::advance_simulation).unwrap();
+        // The first frame hands the generation to a tree, which can't hold it
+        // either; a later frame finds that out.
+        while world.resource::<Simulation>().app.is_running() {
+            world.run_system_once(super::advance_simulation).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
 
         let sim = world.resource::<Simulation>();
-        assert!(!sim.app.is_running());
         assert_eq!(sim.app.epoch, 0);
         assert_eq!(
             world.resource::<EditFeedback>().message,

@@ -63,10 +63,10 @@ pub struct App {
     /// The generation a jump runs to. Only counts while running: anything that
     /// pauses ends the jump.
     jump_target: Option<usize>,
-    /// A long jump on the unbounded board, running on a HashLife tree off the
-    /// main thread. Dropping it gives up on it.
+    /// A HashLife tree working off the main thread, on a long jump or on a run
+    /// that outgrew the chunks. Dropping it gives up on it.
     #[cfg(not(target_arch = "wasm32"))]
-    tree_jump: Option<playback::TreeJump>,
+    tree_work: Option<playback::TreeWork>,
     /// The Jump dialog was asked for from the keyboard, until the UI opens it.
     jump_requested: bool,
     /// whether UI should redraw
@@ -109,6 +109,9 @@ pub struct App {
     finite_size: (usize, usize),
     /// Chunks a generation may not take the unbounded board past.
     chunk_budget: usize,
+    /// Nodes a tree working off the main thread may make.
+    #[cfg(not(target_arch = "wasm32"))]
+    tree_node_budget: usize,
     /// The part of the unbounded board on screen.
     view_cells: Option<CellRect>,
 
@@ -127,7 +130,7 @@ impl App {
             running: false,
             jump_target: None,
             #[cfg(not(target_arch = "wasm32"))]
-            tree_jump: None,
+            tree_work: None,
             jump_requested: false,
             needs_redraw: true,
             show_help: false,
@@ -153,6 +156,8 @@ impl App {
             population_history: VecDeque::with_capacity(POPULATION_HISTORY),
             finite_size: (cols, rows),
             chunk_budget: PLANE_CHUNKS_MAX,
+            #[cfg(not(target_arch = "wasm32"))]
+            tree_node_budget: crate::hashlife::TREE_NODES_MAX,
             view_cells: None,
             board,
         }

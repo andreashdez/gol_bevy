@@ -19,7 +19,8 @@ installing anything.
 - **Any Life-like rule**: Life, HighLife, Day & Night, Seeds, or any rulestring in `B/S`
   notation.
 - **Boards up to 2048 × 2048** with wrapping or fixed edges, or an **unbounded** board
-  that grows as far as the pattern does.
+  that grows as far as the pattern does, with **HashLife** in the desktop version for
+  long jumps and for patterns far past what memory would otherwise hold.
 - **RLE import and export**, compatible with other Life tools such as Golly, and
   workspace files that keep the board and imported patterns between runs.
 - **PNG and GIF export** of the board or a selection, or a GIF of the view, in the theme's
@@ -160,8 +161,6 @@ The pages are built from `docs/`, so they can be read there too.
 
 ## Roadmap
 
-- [ ] **HashLife for the unbounded board**, so long-running patterns such as breeders
-  can run far past today's memory limit and reach generations like 2³⁰ quickly.
 - [ ] **Signed and notarized macOS builds**, so the download opens without the `xattr`
   step.
 - [ ] **More downloads**: a Linux arm64 build, and a Flatpak.

@@ -12,7 +12,7 @@
 - **Undo and redo** every edit, including rule changes and imports.
 - **Any Life-like rule**: Life, HighLife, Day & Night, Seeds, or any rulestring in `B/S` notation.
 - **Wrapping or fixed edges.** A wrapping board joins its opposite edges; a fixed board treats everything outside it as dead.
-- **Boards up to 2048 × 2048**, independent of the window size or sized to fill it, with zoom and pan, or an **unbounded** board that grows as far as the pattern does.
+- **Boards up to 2048 × 2048**, independent of the window size or sized to fill it, with zoom and pan, or an **unbounded** board that grows as far as the pattern does, with **HashLife** in the desktop version for long jumps and for patterns far past what memory would otherwise hold.
 - **RLE import and export**, compatible with other Life tools such as [Golly](https://golly.sourceforge.io), and workspace files that keep the board and imported patterns between runs.
 - **PNG and GIF export** of the board or a selection, or a GIF of the view, in the theme's colours.
 - **Keyboard and screen reader friendly**: Tab navigation, focus handling, and accessible names on every control.

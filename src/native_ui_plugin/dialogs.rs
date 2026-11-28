@@ -711,9 +711,7 @@ pub(super) fn update_dialogs(
                         let (width, height) = board.size();
                         format!("{width} x {height}")
                     }
-                    Universe::Unbounded(plane) => {
-                        format!("unbounded, {} chunks", plane.chunk_count())
-                    }
+                    Universe::Unbounded(plane) => format!("unbounded, {}", plane.form_label()),
                 };
                 format!(
                     "Board                 {size}\nGeneration            {}\nLiving cells          {}\nRule                  {}\n\nAverage step          {:.3} ms\nTick interval         {}\nMeasured rate         {:.1} gen/s\nSamples               {}\n\nPlayback continues while this view is open.",
