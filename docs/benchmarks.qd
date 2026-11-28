@@ -28,6 +28,7 @@ Times a step together with taking the cells that changed, which is what each fra
 - **dense:** a freshly seeded 512, 1024, and 2048 board on every iteration, so every row is evaluated every time
 - **sparse board:** the glider and the fresh 30% noise on `SparseBoard`, with its dirty chunks extracted, to compare the two boards directly
 - **debris:** one generation of a board settled for 2000 generations, from the same state each time
+- **hashlife:** `TreeBoard` from a fresh table each time: the Gosper gun to generation 2^30, Gosper's breeder (`benches/data/breeder1.rle`) to 2^20, and one generation of the fresh 30% noise, to compare with `SparseBoard`
 
 ### frame_loop
 

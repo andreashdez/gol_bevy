@@ -1,6 +1,8 @@
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use gol_bevy::{
     board::{Board, DirtyCells},
+    hashlife::TreeBoard,
+    patterns::Pattern,
     sparse_board::SparseBoard,
 };
 use std::hint::black_box;
@@ -190,8 +192,67 @@ fn bench_debris(c: &mut Criterion) {
     group.finish();
 }
 
+/// A pattern's cells on the plane, with rows counting upwards.
+fn plane_of(pattern: &Pattern) -> SparseBoard {
+    let mut board = SparseBoard::default();
+    for &(x, y) in &pattern.cells {
+        board.populate(x as i64, -(y as i64));
+    }
+    board
+}
+
+/// HashLife, from a fresh store each time so nothing is reused from the last
+/// run: the Gosper gun to generation 2^30, Gosper's breeder to 2^20, and one
+/// generation of the fresh 30% noise above, to compare with the chunk plane.
+fn bench_hashlife(c: &mut Criterion) {
+    let mut group = c.benchmark_group("hashlife");
+    group.sample_size(10);
+
+    let gun = Pattern::builtins()
+        .into_iter()
+        .find(|pattern| pattern.name == "Gosper glider gun")
+        .expect("the gun is built in");
+    let breeder = Pattern::from_rle("Breeder 1", include_str!("data/breeder1.rle"))
+        .expect("the breeder parses");
+    for (name, pattern, generations) in [
+        ("gosper_gun_to_2^30", &gun, 1u64 << 30),
+        ("breeder_to_2^20", &breeder, 1 << 20),
+    ] {
+        let plane = plane_of(pattern);
+        group.bench_function(name, |b| {
+            b.iter_batched(
+                || TreeBoard::from_sparse(&plane),
+                |mut tree| {
+                    tree.advance(generations).expect("within reach");
+                    // Returned, so dropping its nodes isn't timed.
+                    tree
+                },
+                BatchSize::LargeInput,
+            )
+        });
+    }
+
+    let mut noise = SparseBoard::default();
+    for (col, row) in noise_cells(512, 512, 30) {
+        noise.populate(col as i64, row as i64);
+    }
+    group.bench_function("fresh_noise30_512", |b| {
+        b.iter_batched(
+            || TreeBoard::from_sparse(&noise),
+            |mut tree| {
+                tree.advance(1).expect("within reach");
+                tree
+            },
+            BatchSize::LargeInput,
+        )
+    });
+
+    group.finish();
+}
+
 criterion_group!(
     benches,
+    bench_hashlife,
     bench_board_step_and_dirty,
     bench_dense_scan,
     bench_sparse_board,

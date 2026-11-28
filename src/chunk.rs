@@ -289,7 +289,7 @@ pub(crate) fn next_rows(
 
 /// The next state of the 64 cells of the middle row, from the sums of the rows
 /// below, level with, and above it.
-fn next_cells([below, level, above]: &[RowSums; 3], rule: &Transitions) -> u64 {
+pub(crate) fn next_cells([below, level, above]: &[RowSums; 3], rule: &Transitions) -> u64 {
     // Each cell's live neighbours, 0 to 8, as four bit planes, added by
     // carry-save: the three cells of each row either side, and the two of its own.
     let ones = below.ones ^ above.ones;

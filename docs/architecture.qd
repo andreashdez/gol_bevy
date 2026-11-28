@@ -19,6 +19,7 @@ gol-bevy is a Bevy app split into plugins around a plain-Rust core. The core (`a
       - chunk.rs
       - board.rs
       - sparse_board.rs
+      - hashlife.rs
       - universe.rs
       - settle.rs
       - patterns.rs
@@ -77,6 +78,7 @@ gol-bevy is a Bevy app split into plugins around a plain-Rust core. The core (`a
 | `chunk`                 | The 64 × 64 chunks of cells at a bit each that both boards are made of, and the row-at-a-time step and parallel bands both use |
 | `board`                 | The finite board: edge modes, and a grid of chunks                            |
 | `sparse_board`          | The unbounded board: a map of the same chunks                                 |
+| `hashlife`              | The unbounded board as a HashLife quadtree, for steps of any power of two generations; native only |
 | `universe`              | Either kind of board behind signed cell coordinates, and the snapshots undo keeps of them |
 | `settle`                | Noticing a board that repeats, from generation fingerprints                   |
 | `patterns`              | Built-in patterns and RLE reading and writing                                 |

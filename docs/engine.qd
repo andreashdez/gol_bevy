@@ -81,6 +81,20 @@ Staging holds a copy of each changed chunk, so it grows with what changes, and f
 
 The bounding box of the live cells, which the minimap asks for five times a second, comes from the chunk keys first. Every chunk in memory has a live cell, so only the chunks on the edges of the box of chunks are read for the exact cells.
 
+## HashLife
+
+`src/hashlife.rs` holds `TreeBoard`, the unbounded board as a HashLife quadtree. The app doesn't use it yet; it is native only, and the web build leaves it out.
+
+A node of level *L* is a square 2^*L* cells across, made of four nodes of level *L* − 1. A leaf is level 3, 8 × 8 cells in a `u64` laid out as a chunk lays out its rows, so converting between the two copies bytes. Nodes are stored once: making a node first looks for one with the same four children, so identical squares anywhere on the plane, at any time, are the same node. The root is centred on the origin, so nodes line up with chunks and with the blocks the plane is drawn in.
+
+Each node remembers its middle half 2^(*L* − 2) generations on, worked out the first time it is asked for: from the nine overlapping nodes a level down, stepped a quarter of the way, then the four nodes made of their results, stepped the rest. A 16 × 16 node works out its middle 8 × 8 by stepping its rows with the same `next_cells` the chunks use, so every rule the plane allows works without a second rule engine. A shorter step, of any smaller power of two, takes the middles of the nine overlapping nodes as they are instead of stepping them, and is remembered too. Any number of generations is a step for each of its binary digits. Before a step the root grows, in empty space, until it is at least three levels above the step and the cells sit in its middle quarter, so they can't travel out of the half a step keeps; a step that would take them further than the plane reaches doesn't run.
+
+What a pattern repeats in space or time costs nothing more, so regular patterns run far past what chunks can hold. Gosper's breeder, which grows quadratically, reaches generation 2^20 with 1,432,547,841 live cells, which would take 16,789,546 chunks, sixteen times the chunk budget, in 20,496 nodes. Chaotic patterns gain nothing, and one generation of fresh noise takes about 16 times as long as it does on chunks.
+
+The table of nodes owns every node, as HashLife needs: what is remembered about a node made only during a step is lost with the node, and losing it makes later steps work it out again and again. `compact` lets go of everything but the nodes of the cells, by copying them into a fresh table. Clones share the table and what it remembers, behind a mutex, so they can step on other threads. A new rule starts a new table, since what was remembered no longer holds.
+
+The bounding box, the population, the chunks the cells would need, the live blocks of a grid, and the runs inside a rectangle come from walks down the tree that skip empty nodes and visit each shared node once. The fingerprint is the hash of the smallest root that holds the cells, computed from the cells alone, so equal cells give equal fingerprints in any table.
+
 ## Rendering
 
 The minimap counts the live cells in each of its blocks by counting bits a word at a time, under 1 ms on a 2048 × 2048 board. It runs five times a second, and only while the map is showing.
@@ -111,5 +125,7 @@ It also checks banded steps against serial ones, that a glider keeps the work to
 `sparse_board.rs` checks stepping against a brute-force simulation and against `Board`, with extra attention to chunk edges and corners, since a row left unscheduled would silently give wrong cells rather than fail. It checks `next_rows` on its own against counting each cell's neighbours, for scheduled rows in runs and gaps of every length, under named rules and random ones, `B0` among them. It also checks banded steps against serial ones, the known final population of the R-pentomino, that a glider stays in a handful of chunks, the live bounds against every cell's, and that loading a run matches populating each of its cells.
 
 `chunk.rs` checks that bands keep every chunk and split the rows evenly, and `rule.rs` that rulestrings parse in every accepted form.
+
+`hashlife.rs` checks stepping against `SparseBoard` for counts of generations that mix powers of two, under named rules and random ones, and checks conversions, queries, edits, and fingerprints against it and against each other. It also checks that the Gosper gun has added one glider every 30 generations at generation 30 × 2^20, that the R-pentomino has 116 cells at generation 1103 and at 2^30, and that a step out of reach changes nothing.
 
 `patterns.rs` evolves the built-in oscillators and spaceships and checks that they behave as named. It also checks that the Gosper glider gun fires one glider every 30 generations, and that Diehard vanishes after exactly 130.

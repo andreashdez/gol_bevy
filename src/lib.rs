@@ -9,6 +9,8 @@ pub mod coords;
 pub mod feedback;
 pub mod frame_pacing;
 pub mod gol_plugin;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hashlife;
 pub mod input_plugin;
 pub mod keybindings;
 pub mod native_ui_plugin;

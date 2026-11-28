@@ -238,6 +238,32 @@ impl Default for SparseBoard {
 }
 
 impl SparseBoard {
+    /// A plane of `chunks` under `rule`, which must not give birth from nothing.
+    /// Empty chunks are left out, and every row is scheduled.
+    pub fn from_chunks(rule: Rule, chunks: impl IntoIterator<Item = (ChunkKey, Chunk)>) -> Self {
+        debug_assert!(!rule.births_from_nothing());
+        let mut board = Self {
+            rule,
+            ..Self::default()
+        };
+        for (key, chunk) in chunks {
+            if chunk != EMPTY_CHUNK {
+                board.live_count += chunk
+                    .iter()
+                    .map(|row| row.count_ones() as usize)
+                    .sum::<usize>();
+                board.chunks.insert(key, Arc::new(chunk));
+            }
+        }
+        board.wake_all();
+        board
+    }
+
+    /// Every chunk with a live cell, in no particular order.
+    pub fn chunks(&self) -> impl Iterator<Item = (ChunkKey, &Chunk)> + '_ {
+        self.chunks.iter().map(|(&key, chunk)| (key, &**chunk))
+    }
+
     pub fn populate(&mut self, x: i64, y: i64) -> bool {
         let (key, col, row) = locate(x, y);
         let chunk = self
