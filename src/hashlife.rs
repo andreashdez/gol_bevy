@@ -18,7 +18,10 @@ use crate::{
 use bevy::platform::collections::HashMap;
 use std::{
     fmt,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
 };
 
 /// A leaf: 8 × 8 cells.
@@ -30,11 +33,55 @@ const BASE_LEVEL: u8 = 4;
 const CHUNK_LEVEL: u8 = 6;
 /// The largest root, from -2^61 to 2^61 each way: as far as the plane reaches.
 const MAX_LEVEL: u8 = 62;
+/// Nodes a table may hold before a step stops for want of room: at about 150
+/// bytes a node with its entry, about 1.2 GB, near what a full chunk plane takes.
+pub const TREE_NODES_MAX: usize = 1 << 23;
 
 /// Returned by a step that would take cells further from the origin than the
 /// plane reaches, which leaves the board as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutOfReach;
+
+/// Why a step stopped before it finished. The board is left as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The cells would go further from the origin than the plane reaches.
+    OutOfReach,
+    /// [`StepControl::cancel`] was called.
+    Cancelled,
+    /// The table would hold more nodes than its budget, even after letting go
+    /// of everything earlier steps worked out.
+    Full,
+}
+
+/// What a step on another thread is told and tells: whether to give up, how
+/// many nodes it may make, and how far it has got.
+#[derive(Debug)]
+pub struct StepControl {
+    cancelled: AtomicBool,
+    done: AtomicU64,
+    node_budget: usize,
+}
+
+impl StepControl {
+    pub fn new(node_budget: usize) -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            done: AtomicU64::new(0),
+            node_budget,
+        }
+    }
+
+    /// Stops the step as soon as it next looks, leaving its board as it was.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// Generations run so far: a step runs a power of two at a time.
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+}
 
 /// A square of cells, stored once however often it appears.
 struct Node {
@@ -90,10 +137,29 @@ struct Store {
     rule: Rule,
     transitions: Transitions,
     nodes: Mutex<HashMap<Key, Arc<Node>>>,
+    /// How many nodes the table holds, readable without the lock.
+    made: AtomicUsize,
     /// Steps shorter than a node's own, by node and the power of two.
     shorter: Mutex<HashMap<(usize, u8), Arc<Node>>>,
     /// The empty node of each level from [`LEAF_LEVEL`].
     empty: Vec<Arc<Node>>,
+}
+
+/// A node, or why a step stopped before making it.
+type Built = Result<Arc<Node>, Stopped>;
+
+/// The same function of each of nine nodes, stopping at the first that fails.
+fn each_of_nine(
+    parts: &[[Arc<Node>; 3]; 3],
+    mut make: impl FnMut(&Arc<Node>) -> Built,
+) -> Result<[[Arc<Node>; 3]; 3], Stopped> {
+    let mut made = parts.clone();
+    for (row, cells) in made.iter_mut().enumerate() {
+        for (col, cell) in cells.iter_mut().enumerate() {
+            *cell = make(&parts[row][col])?;
+        }
+    }
+    Ok(made)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -146,6 +212,7 @@ impl Store {
             rule,
             transitions: Transitions::new(rule),
             nodes: Mutex::new(HashMap::default()),
+            made: AtomicUsize::new(0),
             shorter: Mutex::new(HashMap::default()),
             empty: Vec::new(),
         };
@@ -163,10 +230,21 @@ impl Store {
     }
 
     fn intern(&self, key: Key, make: impl FnOnce() -> Node) -> Arc<Node> {
-        lock(&self.nodes)
-            .entry(key)
-            .or_insert_with(|| Arc::new(make()))
-            .clone()
+        let mut nodes = lock(&self.nodes);
+        let node = nodes.entry(key).or_insert_with(|| Arc::new(make())).clone();
+        self.made.store(nodes.len(), Ordering::Relaxed);
+        node
+    }
+
+    /// Whether a step has to stop: given up on, or the table past its budget.
+    fn halt(&self, control: &StepControl) -> Result<(), Stopped> {
+        if control.cancelled.load(Ordering::Relaxed) {
+            return Err(Stopped::Cancelled);
+        }
+        if self.made.load(Ordering::Relaxed) > control.node_budget {
+            return Err(Stopped::Full);
+        }
+        Ok(())
     }
 
     fn leaf(&self, cells: u64) -> Arc<Node> {
@@ -248,8 +326,8 @@ impl Store {
     fn quarters(
         &self,
         parts: &[[Arc<Node>; 3]; 3],
-        mut then: impl FnMut(&Arc<Node>) -> Arc<Node>,
-    ) -> Arc<Node> {
+        mut then: impl FnMut(&Arc<Node>) -> Built,
+    ) -> Built {
         let mut quarter = |row: usize, col: usize| {
             then(&self.join([
                 parts[row][col].clone(),
@@ -258,8 +336,9 @@ impl Store {
                 parts[row + 1][col + 1].clone(),
             ]))
         };
-        let (sw, se, nw, ne) = (quarter(0, 0), quarter(0, 1), quarter(1, 0), quarter(1, 1));
-        self.join([sw, se, nw, ne])
+        let (sw, se) = (quarter(0, 0)?, quarter(0, 1)?);
+        let (nw, ne) = (quarter(1, 0)?, quarter(1, 1)?);
+        Ok(self.join([sw, se, nw, ne]))
     }
 
     /// A level-4 node's middle 8 × 8, `generations` (1 to 4) on, as a leaf.
@@ -282,47 +361,49 @@ impl Store {
 
     /// The middle half of a node `2^(level - 2)` generations on: each of the
     /// nine overlapping nodes a quarter of the way, then the four made of their
-    /// results the rest.
-    fn next(&self, node: &Arc<Node>) -> Arc<Node> {
+    /// results the rest. A step that stops remembers nothing half done.
+    fn next(&self, node: &Arc<Node>, control: &StepControl) -> Built {
         if node.population == 0 {
-            return self.empty(node.level - 1);
+            return Ok(self.empty(node.level - 1));
         }
-        node.next
-            .get_or_init(|| {
-                if node.level == BASE_LEVEL {
-                    return self.base(node, 4);
-                }
-                let parts = self
-                    .overlapping(node)
-                    .map(|row| row.map(|part| self.next(&part)));
-                self.quarters(&parts, |quarter| self.next(quarter))
-            })
-            .clone()
+        if let Some(next) = node.next.get() {
+            return Ok(next.clone());
+        }
+        self.halt(control)?;
+        let next = if node.level == BASE_LEVEL {
+            self.base(node, 4)
+        } else {
+            let parts = each_of_nine(&self.overlapping(node), |part| self.next(part, control))?;
+            self.quarters(&parts, |quarter| self.next(quarter, control))?
+        };
+        // Another thread may have got there first, with the same result.
+        Ok(node.next.get_or_init(|| next).clone())
     }
 
     /// The middle half of a node `2^power` generations on, which is at most
     /// [`next`](Self::next)'s. A shorter step takes the middles of the nine
     /// overlapping nodes as they are, and steps the four made of them.
-    fn step(&self, node: &Arc<Node>, power: u8) -> Arc<Node> {
+    fn step(&self, node: &Arc<Node>, power: u8, control: &StepControl) -> Built {
         if node.population == 0 {
-            return self.empty(node.level - 1);
+            return Ok(self.empty(node.level - 1));
         }
         if power + 2 == node.level {
-            return self.next(node);
+            return self.next(node, control);
         }
         if node.level == BASE_LEVEL {
-            return self.base(node, 1 << power);
+            return Ok(self.base(node, 1 << power));
         }
         let key = (node.address(), power);
         if let Some(result) = lock(&self.shorter).get(&key) {
-            return result.clone();
+            return Ok(result.clone());
         }
+        self.halt(control)?;
         let parts = self
             .overlapping(node)
             .map(|row| row.map(|part| self.centre(&part)));
-        let result = self.quarters(&parts, |quarter| self.step(quarter, power));
+        let result = self.quarters(&parts, |quarter| self.step(quarter, power, control))?;
         lock(&self.shorter).insert(key, result.clone());
-        result
+        Ok(result)
     }
 
     /// The same cells in this store, sharing what `copied` has copied already.
@@ -342,7 +423,7 @@ impl Store {
 
     /// Nodes made since the store began.
     fn len(&self) -> usize {
-        lock(&self.nodes).len()
+        self.made.load(Ordering::Relaxed)
     }
 }
 
@@ -542,6 +623,17 @@ impl TreeBoard {
         self.store = Arc::new(store);
     }
 
+    /// [`compact`](Self::compact), keeping `working`, a root a step is on its
+    /// way through, as well as the board's own. Returns `working` as copied.
+    fn compact_with(&mut self, working: &Node) -> Arc<Node> {
+        let store = Store::new(self.store.rule);
+        let mut copied = HashMap::default();
+        let working = store.copy(working, &mut copied);
+        self.root = store.copy(&self.root, &mut copied);
+        self.store = Arc::new(store);
+        working
+    }
+
     /// Nodes the store holds: this board's, its clones', and every one a step
     /// or an edit made since the last [`compact`](Self::compact).
     pub fn node_count(&self) -> usize {
@@ -606,11 +698,40 @@ impl TreeBoard {
     /// Runs `generations` generations, a power of two at a time. If the cells
     /// would go out of reach, none run.
     pub fn advance(&mut self, generations: u64) -> Result<(), OutOfReach> {
+        self.advance_within(generations, &StepControl::new(usize::MAX))
+            .map_err(|stopped| {
+                debug_assert_eq!(stopped, Stopped::OutOfReach);
+                OutOfReach
+            })
+    }
+
+    /// [`advance`](Self::advance), unless `control` gives up on it or the
+    /// table outgrows its budget: then none run. Before each power of two, a
+    /// table past half its budget lets go of what earlier steps worked out, and
+    /// a step that runs out of room tries once more from a table that has.
+    pub fn advance_within(
+        &mut self,
+        generations: u64,
+        control: &StepControl,
+    ) -> Result<(), Stopped> {
         let mut root = self.root.clone();
+        let mut done = 0;
         for power in 0..u64::BITS as u8 {
-            if generations >> power & 1 == 1 {
-                root = self.step_root(root, power)?;
+            if generations >> power & 1 == 0 {
+                continue;
             }
+            if self.store.len() > control.node_budget / 2 {
+                root = self.compact_with(&root);
+            }
+            root = match self.step_root(root.clone(), power, control) {
+                Err(Stopped::Full) => {
+                    root = self.compact_with(&root);
+                    self.step_root(root, power, control)?
+                }
+                stepped => stepped?,
+            };
+            done += 1 << power;
+            control.done.store(done, Ordering::Relaxed);
         }
         self.root = root;
         self.shrink();
@@ -621,16 +742,16 @@ impl TreeBoard {
     /// quarter of a root of level `power + 3` or more first: then they can travel
     /// `2^power` cells and still be in the middle half a step keeps. A level-4
     /// root has no quarter to look at, so the root starts from level 5.
-    fn step_root(&self, mut root: Arc<Node>, power: u8) -> Result<Arc<Node>, OutOfReach> {
+    fn step_root(&self, mut root: Arc<Node>, power: u8, control: &StepControl) -> Built {
         while root.level < (power + 3).max(BASE_LEVEL + 1)
             || self.store.centre(&self.store.centre(&root)).population != root.population
         {
             if root.level == MAX_LEVEL {
-                return Err(OutOfReach);
+                return Err(Stopped::OutOfReach);
             }
             root = self.store.expand(&root);
         }
-        Ok(self.store.step(&root, power))
+        self.store.step(&root, power, control)
     }
 
     /// Identifies the cells: equal cells give the same value in any store, and
@@ -1369,6 +1490,31 @@ mod tests {
         assert_eq!(tree.advance(u64::MAX), Err(OutOfReach));
         assert_eq!(tree.fingerprint(), before);
         assert_eq!(tree_cells(&tree), sorted(glider));
+    }
+
+    #[test]
+    fn a_step_given_up_on_or_out_of_room_leaves_the_board_as_it_was() {
+        let mut rng = fastrand::Rng::with_seed(13);
+        let mut board = plane(soup(&mut rng, 400, (0, 0), 30), Rule::LIFE);
+        let mut tree = TreeBoard::from_sparse(&board);
+        let start = sorted(board.live_cells());
+
+        let given_up = StepControl::new(usize::MAX);
+        given_up.cancel();
+        assert_eq!(tree.advance_within(300, &given_up), Err(Stopped::Cancelled));
+        assert_eq!(tree_cells(&tree), start);
+        let cramped = StepControl::new(300);
+        assert_eq!(tree.advance_within(300, &cramped), Err(Stopped::Full));
+        assert_eq!(tree_cells(&tree), start);
+
+        // Nothing half worked out by the steps that stopped is remembered.
+        let control = StepControl::new(usize::MAX);
+        tree.advance_within(300, &control).unwrap();
+        assert_eq!(control.done(), 300);
+        for _ in 0..300 {
+            board.step();
+        }
+        assert_eq!(tree_cells(&tree), sorted(board.live_cells()));
     }
 
     #[test]

@@ -575,7 +575,13 @@ pub(super) fn sync_status(
                 } else {
                     Token::Muted
                 }));
-                if running { "Running" } else { "Paused" }.to_owned()
+                // A jump on a tree holds the counter still until it lands.
+                let state = match (running, sim.app.jump_target()) {
+                    (true, Some(_)) => "Jumping",
+                    (true, None) => "Running",
+                    (false, _) => "Paused",
+                };
+                state.to_owned()
             }
             Readout::Generation => sim.app.epoch.to_string(),
             Readout::Population => live.to_string(),

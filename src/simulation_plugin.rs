@@ -58,6 +58,13 @@ fn run_due_steps(sim: &mut Simulation, delta: Duration, max_speed_budget: Durati
     }
 
     let jumping = sim.app.jump_target().is_some();
+    // A long jump on the unbounded board runs on a tree off the main thread,
+    // and the frame only checks on it.
+    #[cfg(not(target_arch = "wasm32"))]
+    if jumping && sim.app.jump_on_tree() {
+        sim.accumulator = Duration::ZERO;
+        return 0;
+    }
     if jumping || sim.app.is_max_speed() {
         sim.accumulator = Duration::ZERO;
         let started = Instant::now();
@@ -250,10 +257,9 @@ mod tests {
         use crate::feedback::EditFeedback;
         use bevy::{ecs::system::RunSystemOnce, prelude::*};
 
-        let mut sim = running_simulation();
-        sim.app.toggle_running();
-        sim.app.set_unbounded().unwrap();
-        // A glider never settles, so every generation is stepped.
+        let mut sim = Simulation::new(GolApp::new(64, 64));
+        // A glider comes back round this board every 256 generations, past what
+        // settling looks back over, so every generation is stepped.
         for (x, y) in [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)] {
             sim.app.populate_board(x, y);
         }
@@ -276,5 +282,24 @@ mod tests {
             world.resource::<EditFeedback>().message,
             format!("Paused · reached generation {}", target + 1)
         );
+    }
+
+    #[test]
+    fn a_long_jump_on_the_plane_leaves_the_frames_to_a_tree() {
+        let mut sim = Simulation::new(GolApp::new(8, 8));
+        sim.app.set_unbounded().unwrap();
+        for (x, y) in [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)] {
+            sim.app.populate_board(x, y);
+        }
+        let target = 3 * MAX_SPEED_STEPS_PER_FRAME as usize;
+        sim.app.jump_to(target).unwrap();
+        while sim.app.is_running() {
+            assert_eq!(run(&mut sim, Duration::ZERO, Duration::from_secs(60)), 0);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(sim.app.epoch, target);
+        assert_eq!(sim.app.board.live_cells_count(), 5);
+        // Rows count upwards, so the glider flew a cell north-east every 4.
+        assert!(sim.app.board.is_alive(1 + 768, 768));
     }
 }

@@ -83,7 +83,7 @@ The bounding box of the live cells, which the minimap asks for five times a seco
 
 ## HashLife
 
-`src/hashlife.rs` holds `TreeBoard`, the unbounded board as a HashLife quadtree. The app doesn't use it yet; it is native only, and the web build leaves it out.
+`src/hashlife.rs` holds `TreeBoard`, the unbounded board as a HashLife quadtree. It is native only, and the web build leaves it out. The app runs [long jumps](simulation.qd#jump-to-a-generation) on it.
 
 A node of level *L* is a square 2^*L* cells across, made of four nodes of level *L* − 1. A leaf is level 3, 8 × 8 cells in a `u64` laid out as a chunk lays out its rows, so converting between the two copies bytes. Nodes are stored once: making a node first looks for one with the same four children, so identical squares anywhere on the plane, at any time, are the same node. The root is centred on the origin, so nodes line up with chunks and with the blocks the plane is drawn in.
 
@@ -94,6 +94,10 @@ What a pattern repeats in space or time costs nothing more, so regular patterns 
 The table of nodes owns every node, as HashLife needs: what is remembered about a node made only during a step is lost with the node, and losing it makes later steps work it out again and again. `compact` lets go of everything but the nodes of the cells, by copying them into a fresh table. Clones share the table and what it remembers, behind a mutex, so they can step on other threads. A new rule starts a new table, since what was remembered no longer holds.
 
 The bounding box, the population, the chunks the cells would need, the live blocks of a grid, and the runs inside a rectangle come from walks down the tree that skip empty nodes and visit each shared node once. The fingerprint is the hash of the smallest root that holds the cells, computed from the cells alone, so equal cells give equal fingerprints in any table.
+
+A step can be given up on, and is held to a budget of 2^23 nodes, about 1.2 GB at 144 bytes a node with its entry in the table. Each node a step works out checks first, and a step that stops remembers nothing half done, so the board and every result already kept stay true. Before each power of two of a step, a table past half its budget is compacted; a step that still runs out of room tries once more from a compacted table, then stops.
+
+A jump on the unbounded board with more than 1024 generations to go, a frame's worth at ∞, runs on a tree in Bevy's async compute pool. The task gets a copy of the plane, which for chunks is a pointer per chunk, and builds the tree there, so the board stays as it was until the jump lands and giving up leaves nothing to undo. Each frame only checks whether the task has finished. Pausing, an edit, undo, and resetting the generation counter drop the task, which cancels it; after an edit, the jump starts again from the edited board, as a jump on chunks carries on from one. A finished tree goes back to chunks on the task as well, if they would take at most half the chunk budget, which leaves room to run on; otherwise the plane stays a tree. The fingerprints of the generations in between were never seen, so settling starts its comparison over.
 
 ## Rendering
 

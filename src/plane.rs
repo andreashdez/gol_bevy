@@ -119,6 +119,30 @@ impl Plane {
         }
     }
 
+    /// The cells and rule as a tree to step, from chunks if need be. Natively
+    /// only, and best off the main thread for a large plane.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn into_tree_board(self) -> TreeBoard {
+        match self {
+            Self::Chunks(board) => TreeBoard::from_sparse(&board),
+            Self::Tree(plane) => plane.tree,
+        }
+    }
+
+    /// A stepped tree back on the plane: as chunks if they would take at most
+    /// half of `chunk_budget`, leaving room to run on, otherwise as the tree.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_tree(tree: TreeBoard, chunk_budget: usize) -> Self {
+        if tree.chunk_count() <= chunk_budget / 2 {
+            Self::Chunks(tree.to_sparse())
+        } else {
+            Self::Tree(TreePlane {
+                tree,
+                repaint: true,
+            })
+        }
+    }
+
     pub fn rule(&self) -> Rule {
         match self {
             Self::Chunks(board) => board.rule(),

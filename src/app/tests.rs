@@ -1508,14 +1508,28 @@ fn a_paste_that_is_not_a_pattern_leaves_the_stamp_and_rule_alone() {
     assert!(!app.can_undo(), "pasting is no edit");
 }
 
-/// Steps while the jump runs, as frames would, and returns how many steps it took.
+/// Runs a jump to its end as frames would, waiting on a tree while one works on
+/// it, and returns how many generations were stepped one at a time.
 fn finish_jump(app: &mut App) -> usize {
     let mut steps = 0;
     while app.jump_target().is_some() {
+        if app.jump_on_tree() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        }
         app.increment_epoch();
         steps += 1;
     }
     steps
+}
+
+/// The R-pentomino, which settles after 1103 generations with six gliders.
+fn r_pentomino_plane() -> App {
+    let mut app = unbounded_app();
+    for (x, y) in [(1, 0), (2, 0), (0, 1), (1, 1), (1, 2)] {
+        app.populate_board(x, y);
+    }
+    app
 }
 
 #[test]
@@ -1581,4 +1595,82 @@ fn jumps_only_run_forward_and_pausing_ends_them() {
     assert!(app.jump_by(100).is_ok());
     assert!(app.undo());
     assert_eq!(app.jump_target(), None);
+}
+
+#[test]
+fn a_long_jump_on_the_plane_runs_on_a_tree_and_lands_where_stepping_would() {
+    let mut app = r_pentomino_plane();
+    let start = app.board.snapshot_cells();
+    let mut stepped = app.board.clone();
+    for _ in 0..3000 {
+        stepped.step_within(usize::MAX).unwrap();
+    }
+
+    assert_eq!(app.jump_by(3000), Ok(3000));
+    assert_eq!(finish_jump(&mut app), 0, "the tree ran every generation");
+    assert_eq!(app.epoch, 3000);
+    assert_eq!(app.take_auto_paused(), Some(AutoPause::Arrived(3000)));
+    // It fits the chunks again, so it lands as chunks, with cell age and all.
+    let Universe::Unbounded(plane) = &app.board else {
+        panic!("the board is unbounded");
+    };
+    assert!(plane.chunks().is_some());
+    assert_eq!(app.board.snapshot_cells(), stepped.snapshot_cells());
+    assert_eq!(app.board.live_cells_count(), 116);
+
+    assert!(app.reset_to_start());
+    assert_eq!(app.board.snapshot_cells(), start);
+    assert_eq!(app.epoch, 0);
+}
+
+#[test]
+fn pausing_gives_up_a_jump_on_a_tree_and_an_edit_starts_it_again() {
+    let mut app = r_pentomino_plane();
+    let start = app.board.snapshot_cells();
+    app.jump_by(1 << 40).unwrap();
+    assert!(app.jump_on_tree(), "a tree takes the jump");
+    app.toggle_running();
+    assert!(!app.jump_on_tree());
+    assert_eq!(app.board.snapshot_cells(), start);
+    assert_eq!(app.epoch, 0);
+    assert_eq!(app.take_auto_paused(), None);
+
+    app.jump_by(5000).unwrap();
+    assert!(app.jump_on_tree());
+    // The jump goes on from the edited board, as it would on chunks.
+    app.populate_board(-40, -40);
+    app.populate_board(-41, -40);
+    finish_jump(&mut app);
+    assert_eq!(app.epoch, 5000);
+    assert_eq!(app.take_auto_paused(), Some(AutoPause::Arrived(5000)));
+    // The pair dies at once; the R-pentomino ends as it would alone.
+    assert_eq!(app.board.live_cells_count(), 116);
+}
+
+#[test]
+fn a_jump_that_outgrows_the_chunks_stays_a_tree_and_runs_on() {
+    let mut app = unbounded_app();
+    let gun = Pattern::builtins()
+        .into_iter()
+        .find(|pattern| pattern.name == "Gosper glider gun")
+        .unwrap();
+    for &(x, y) in &gun.cells {
+        app.populate_board(x as i64, -(y as i64));
+    }
+    let gun_cells = app.board.live_cells_count();
+    app.set_chunk_budget(8);
+    app.jump_by(30 * 100).unwrap();
+    finish_jump(&mut app);
+    assert_eq!(app.take_auto_paused(), Some(AutoPause::Arrived(3000)));
+    let Universe::Unbounded(plane) = &app.board else {
+        panic!("the board is unbounded");
+    };
+    assert!(
+        plane.chunks().is_none(),
+        "a hundred gliders need far more than 8 chunks"
+    );
+    // The gun is back as it was, with one more glider every 30 generations.
+    assert_eq!(app.board.live_cells_count(), gun_cells + 5 * 100);
+    app.increment_epoch();
+    assert_eq!(app.epoch, 3001);
 }

@@ -63,6 +63,10 @@ pub struct App {
     /// The generation a jump runs to. Only counts while running: anything that
     /// pauses ends the jump.
     jump_target: Option<usize>,
+    /// A long jump on the unbounded board, running on a HashLife tree off the
+    /// main thread. Dropping it gives up on it.
+    #[cfg(not(target_arch = "wasm32"))]
+    tree_jump: Option<playback::TreeJump>,
     /// The Jump dialog was asked for from the keyboard, until the UI opens it.
     jump_requested: bool,
     /// whether UI should redraw
@@ -122,6 +126,8 @@ impl App {
             max_speed: false,
             running: false,
             jump_target: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            tree_jump: None,
             jump_requested: false,
             needs_redraw: true,
             show_help: false,

@@ -86,6 +86,12 @@ impl App {
         self.settle.reset();
         self.population_history.clear();
         self.last_step = None;
+        // A jump on a tree runs from the board as it was; the next frame starts
+        // it again from this one.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tree_jump = None;
+        }
     }
 
     pub(super) fn save_edit(&mut self) {

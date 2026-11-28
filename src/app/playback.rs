@@ -5,9 +5,24 @@
 use super::App;
 use crate::settle::Settled;
 use std::{collections::VecDeque, fmt};
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    crate::{
+        hashlife::{StepControl, Stopped, TREE_NODES_MAX},
+        plane::Plane,
+        universe::Universe,
+    },
+    bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, futures::check_ready},
+    std::sync::Arc,
+};
 
 /// Generations of population kept for the status bar's line.
 pub const POPULATION_HISTORY: usize = 256;
+
+/// Generations left beyond which a jump on the unbounded board runs on a
+/// HashLife tree: more than a frame at ∞ steps.
+#[cfg(not(target_arch = "wasm32"))]
+pub const TREE_JUMP_MIN: usize = 1024;
 
 /// Why playback stopped by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +30,8 @@ pub enum AutoPause {
     Settled(Settled),
     /// The unbounded board reached its memory budget.
     BoardFull,
+    /// A jump would take the pattern further than the plane reaches.
+    OutOfReach,
     /// A jump reached its generation.
     Arrived(usize),
 }
@@ -24,6 +41,7 @@ impl fmt::Display for AutoPause {
         match self {
             Self::Settled(settled) => settled.fmt(f),
             Self::BoardFull => f.write_str("the board reached its memory limit"),
+            Self::OutOfReach => f.write_str("the pattern would reach past the edge of the plane"),
             Self::Arrived(generation) => write!(f, "reached generation {generation}"),
         }
     }
@@ -50,6 +68,31 @@ impl fmt::Display for JumpError {
     }
 }
 
+/// A jump running on a tree on another thread, and the generation it lands on.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct TreeJump {
+    control: Arc<StepControl>,
+    task: Task<Result<Plane, Stopped>>,
+    target: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for TreeJump {
+    fn drop(&mut self) {
+        self.control.cancel();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl fmt::Debug for TreeJump {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TreeJump")
+            .field("target", &self.target)
+            .field("done", &self.control.done())
+            .finish_non_exhaustive()
+    }
+}
+
 impl App {
     const TICK_RATE_MIN_MS: u64 = 25;
     const TICK_RATE_MAX_MS: u64 = 1000;
@@ -59,6 +102,10 @@ impl App {
     pub fn toggle_running(&mut self) {
         self.running = !self.running;
         self.jump_target = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tree_jump = None;
+        }
         self.needs_redraw = true;
     }
 
@@ -103,6 +150,83 @@ impl App {
     /// Whether the Jump dialog was asked for since the last call.
     pub fn take_jump_request(&mut self) -> bool {
         std::mem::take(&mut self.jump_requested)
+    }
+
+    /// Whether this frame's part of a jump is a tree's: starting it, waiting on
+    /// it, or landing it. Natively, a jump on the unbounded board with more than
+    /// [`TREE_JUMP_MIN`] generations to go runs on a HashLife tree off the main
+    /// thread, built there from a copy of the board, so the board stays as it
+    /// was until the tree lands and pausing leaves nothing to undo.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn jump_on_tree(&mut self) -> bool {
+        if let Some(jump) = &mut self.tree_jump {
+            let Some(result) = check_ready(&mut jump.task) else {
+                return true;
+            };
+            let target = jump.target;
+            self.tree_jump = None;
+            self.land_tree_jump(target, result);
+            return true;
+        }
+        let Some(target) = self.jump_target() else {
+            return false;
+        };
+        let Universe::Unbounded(plane) = &self.board else {
+            return false;
+        };
+        let generations = target - self.epoch;
+        if generations <= TREE_JUMP_MIN {
+            return false;
+        }
+        let (plane, chunk_budget) = (plane.clone(), self.chunk_budget);
+        if self.run_start.is_none() {
+            self.run_start = Some(self.current_snapshot());
+        }
+        let control = Arc::new(StepControl::new(TREE_NODES_MAX));
+        let shared = control.clone();
+        let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(async move {
+            let mut tree = plane.into_tree_board();
+            tree.advance_within(generations as u64, &shared)?;
+            Ok(Plane::from_tree(tree, chunk_budget))
+        });
+        self.tree_jump = Some(TreeJump {
+            control,
+            task,
+            target,
+        });
+        true
+    }
+
+    /// Puts a tree's jump on the board, or says why it stopped short.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn land_tree_jump(&mut self, target: usize, landed: Result<Plane, Stopped>) {
+        let stopped = match landed {
+            Ok(plane) => {
+                let before = self.board.live_cells_count();
+                self.board = Universe::Unbounded(plane);
+                self.epoch = target;
+                // The generations between ran on the tree, unseen.
+                self.settle.reset();
+                self.last_step = None;
+                if self.population_history.is_empty() {
+                    self.population_history.push_back(before);
+                }
+                if self.population_history.len() == POPULATION_HISTORY {
+                    self.population_history.pop_front();
+                }
+                self.population_history
+                    .push_back(self.board.live_cells_count());
+                AutoPause::Arrived(target)
+            }
+            // Whatever gave up on it has had its say.
+            Err(Stopped::Cancelled) => return,
+            Err(Stopped::Full) => AutoPause::BoardFull,
+            Err(Stopped::OutOfReach) => AutoPause::OutOfReach,
+        };
+        self.running = false;
+        self.jump_target = None;
+        self.auto_paused = Some(stopped);
+        self.needs_redraw = true;
     }
 
     pub fn tick_rate_ms(&self) -> u64 {
@@ -277,6 +401,12 @@ impl App {
         if self.epoch != 0 {
             self.epoch = 0;
             self.settle.renumber();
+            // A jump on a tree lands on the generation it was counted from;
+            // the next frame starts it again from this count.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.tree_jump = None;
+            }
             self.needs_redraw = true;
         }
     }
