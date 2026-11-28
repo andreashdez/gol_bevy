@@ -230,6 +230,7 @@ fn unchanged_frames_leave_button_render_state_untouched() {
     world.init_resource::<InputFocus>();
     world.init_resource::<InputFocusVisible>();
     world.init_resource::<Theme>();
+    world.init_resource::<dialogs::Drafts>();
     world.run_system_once(setup).unwrap();
     world.run_system_once(sync).unwrap();
     world.run_system_once(theme::apply).unwrap();
@@ -276,6 +277,7 @@ fn only_keyboard_focus_outlines_a_button() {
     world.init_resource::<InputFocus>();
     world.init_resource::<InputFocusVisible>();
     world.init_resource::<Theme>();
+    world.init_resource::<dialogs::Drafts>();
     world.run_system_once(setup).unwrap();
     let step = world
         .query::<(Entity, &Action)>()
@@ -309,6 +311,7 @@ fn the_palette_shows_only_while_stamping_and_leaves_the_toolbar_alone() {
     world.init_resource::<InputFocus>();
     world.init_resource::<InputFocusVisible>();
     world.init_resource::<Theme>();
+    world.init_resource::<dialogs::Drafts>();
     world.run_system_once(setup).unwrap();
     let shown = |world: &mut World| {
         world.run_system_once(sync).unwrap();
@@ -609,6 +612,7 @@ fn an_edit_notice_moves_beside_an_open_palette() {
     world.init_resource::<InputFocus>();
     world.init_resource::<InputFocusVisible>();
     world.init_resource::<Theme>();
+    world.init_resource::<dialogs::Drafts>();
     let window = world.spawn((Window::default(), PrimaryWindow)).id();
     let notice = world
         .spawn((controls::FeedbackOverlay, Node::default()))

@@ -941,6 +941,7 @@ mod tests {
         world.init_resource::<InputFocus>();
         world.init_resource::<InputFocusVisible>();
         world.init_resource::<Theme>();
+        world.init_resource::<crate::native_ui_plugin::dialogs::Drafts>();
         world.spawn((Window::default(), PrimaryWindow));
         let notice = world.spawn((FeedbackOverlay, Node::default())).id();
         let shown = |world: &mut World| {
