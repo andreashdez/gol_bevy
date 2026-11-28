@@ -1,0 +1,36 @@
+# The Flatpak of a Linux release archive: the binary CI built, with the desktop
+# file, metainfo, and icon beside this file. scripts/build-flatpak.sh builds it,
+# copying the archive in as gol-bevy-linux.tar.gz.
+app-id: com.andreashdez.golbevy
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: gol-bevy
+finish-args:
+  # A window on Wayland, or on X11 where there is no Wayland.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # The GPU, which Bevy draws with.
+  - --device=dri
+  # Files are opened and saved through the xdg-desktop-portal file dialog, and
+  # settings go to the app's own folder, so no file system access is needed.
+modules:
+  - name: gol-bevy
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 gol-bevy /app/bin/gol-bevy
+      - install -Dm644 com.andreashdez.golbevy.desktop /app/share/applications/com.andreashdez.golbevy.desktop
+      - install -Dm644 com.andreashdez.golbevy.metainfo.xml /app/share/metainfo/com.andreashdez.golbevy.metainfo.xml
+      - install -Dm644 com.andreashdez.golbevy.svg /app/share/icons/hicolor/scalable/apps/com.andreashdez.golbevy.svg
+      - install -Dm644 -t /app/share/licenses/com.andreashdez.golbevy LICENSE OFL.txt THIRD-PARTY-LICENSES.html
+    sources:
+      # The release archive, without its top folder.
+      - type: archive
+        path: gol-bevy-linux.tar.gz
+      - type: file
+        path: com.andreashdez.golbevy.desktop
+      - type: file
+        path: com.andreashdez.golbevy.metainfo.xml
+      - type: file
+        path: com.andreashdez.golbevy.svg

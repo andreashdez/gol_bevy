@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Conway's Game of Life
+Comment=Draw, run, and explore Conway's Game of Life and other Life-like rules
+Exec=gol-bevy
+Icon=com.andreashdez.golbevy
+Terminal=false
+Categories=Game;Simulation;
+Keywords=Conway;Life;cellular;automaton;glider;HashLife;RLE;
+StartupWMClass=com.andreashdez.golbevy

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Andreas Hernández Hauser -->
+<component type="desktop-application">
+  <id>com.andreashdez.golbevy</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>Conway's Game of Life</name>
+  <summary>Draw, run, and explore Life-like cellular automata</summary>
+  <developer id="com.andreashdez">
+    <name>Andreas Hernández Hauser</name>
+  </developer>
+
+  <description>
+    <p>
+      Conway's Game of Life as a native desktop app. Draw cells, stamp patterns,
+      and watch them evolve, on a board up to 2048 × 2048 with wrapping or fixed
+      edges, or on an unbounded board that grows as far as the pattern does.
+    </p>
+    <ul>
+      <li>Any Life-like rule, such as HighLife, Day &amp; Night, or Seeds</li>
+      <li>HashLife for long jumps and for patterns far past what memory would otherwise hold</li>
+      <li>Jump to any generation, or run at maximum speed</li>
+      <li>RLE import and export compatible with Golly, and workspace files</li>
+      <li>PNG and GIF export in the theme's colours</li>
+      <li>Keyboard and screen reader friendly, with dark, light, and high-contrast themes</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">com.andreashdez.golbevy.desktop</launchable>
+  <provides>
+    <binary>gol-bevy</binary>
+  </provides>
+
+  <url type="homepage">https://andreashdez.github.io/gol_bevy/</url>
+  <url type="bugtracker">https://github.com/andreashdez/gol_bevy/issues</url>
+  <url type="vcs-browser">https://github.com/andreashdez/gol_bevy</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/andreashdez/gol_bevy/main/docs/media/screenshot.png</image>
+      <caption>A randomized board running at 20 generations a second, with cell age on</caption>
+    </screenshot>
+  </screenshots>
+
+  <requires>
+    <display_length compare="ge">800</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <content_rating type="oars-1.1"/>
+
+  <!-- One entry per release, newest first; scripts/check-release-version.sh
+       refuses a tag without one. -->
+  <releases>
+    <release version="0.5.0" date="2026-11-27"/>
+  </releases>
+</component>

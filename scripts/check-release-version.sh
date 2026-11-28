@@ -5,8 +5,9 @@
 #   scripts/check-release-version.sh <tag>
 #
 # The tag must be the version in Cargo.toml with a leading v, Cargo.lock must
-# agree with Cargo.toml, and CHANGELOG.md must have notes for the version. Used by the version job in .github/workflows/ci.yml and
-# by `just release-check`.
+# agree with Cargo.toml, CHANGELOG.md must have notes for the version, and the
+# Flatpak's AppStream metainfo must list it among its releases. Used by the
+# version job in .github/workflows/ci.yml and by `just release-check`.
 set -eu
 
 tag=$1
@@ -36,4 +37,9 @@ if [ "$tag" != "v$manifest" ]; then
 	exit 1
 fi
 scripts/release-notes.sh "$manifest" >/dev/null
-echo "Tag $tag matches version $manifest, and CHANGELOG.md has notes for it"
+metainfo=packaging/com.andreashdez.golbevy.metainfo.xml
+if ! grep -q "<release version=\"$manifest\"" "$metainfo"; then
+	echo "error: $metainfo lists no release $manifest; add <release version=\"$manifest\" date=\"YYYY-MM-DD\"/> at the top of <releases>" >&2
+	exit 1
+fi
+echo "Tag $tag matches version $manifest, and CHANGELOG.md and the metainfo have it"

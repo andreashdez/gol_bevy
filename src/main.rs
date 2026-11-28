@@ -10,6 +10,9 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Conway's Game of Life".into(),
+                // The Wayland app ID and X11 window class, which desktops match
+                // to the installed desktop file, and so to its name and icon.
+                name: Some("com.andreashdez.golbevy".into()),
                 resolution: WindowResolution::new(1200, 800),
                 resizable: true,
                 resize_constraints: bevy::window::WindowResizeConstraints {

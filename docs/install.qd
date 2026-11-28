@@ -3,13 +3,13 @@
 
 ## Download a release
 
-Every tagged release on the .repolink {GitHub Releases page} {releases} has ready-to-run builds, so you don't need a Rust toolchain. Download the archive for your platform, unpack it, and run `gol-bevy`.
+Every tagged release on the .repolink {GitHub Releases page} {releases} has ready-to-run builds, so you don't need a Rust toolchain. Download the archive for your platform, unpack it, and run `gol-bevy`, or on Linux install the [Flatpak](#flatpak).
 
 Each archive has the binary, the README, the changelog, the licence, the font's licence (`OFL.txt`), and the licences of the crates compiled in (`THIRD-PARTY-LICENSES.html`). The app needs nothing else on disk: built-in patterns and the UI font are embedded in the binary. Each release also lists the SHA-256 checksum of every archive in `SHA256SUMS`. To check a download, put both in one folder and run `sha256sum -c SHA256SUMS --ignore-missing`, or `shasum -a 256 -c SHA256SUMS --ignore-missing` on macOS.
 
-### Linux (x86_64)
+### Linux (x86_64 and arm64)
 
-Download the `x86_64-linux.tar.gz` archive. It needs:
+Download the `x86_64-linux.tar.gz` archive, or `aarch64-linux.tar.gz` for 64-bit Arm. Either needs:
 
 - glibc 2.36 or newer (Debian 12, Ubuntu 24.04, Fedora 37, or later)
 - a Wayland or X11 desktop
@@ -19,6 +19,17 @@ Download the `x86_64-linux.tar.gz` archive. It needs:
 tar -xzf gol-bevy-<version>-x86_64-linux.tar.gz
 ./gol-bevy-<version>-x86_64-linux/gol-bevy
 ```
+
+### Flatpak
+
+Each release also has a Flatpak bundle for each architecture, `x86_64.flatpak` and `aarch64.flatpak`. It installs like an app from a store, with an icon in your desktop's menu, and runs on any distribution with Flatpak. Install it for your user:
+
+```shell
+flatpak install --user gol-bevy-<version>-x86_64.flatpak
+flatpak run com.andreashdez.golbevy
+```
+
+The bundle names the Freedesktop runtime it runs on and carries Flathub's address, so flatpak fetches the runtime from [Flathub](https://flathub.org) on install. The app runs sandboxed: it can draw a window and use the GPU, and reaches files only through the file dialog, so the dialog needs an xdg-desktop-portal backend as above. Settings are kept in `~/.var/app/com.andreashdez.golbevy/config/gol-bevy` instead of `~/.config/gol-bevy`. A bundle doesn't update itself; install the next release's bundle over it.
 
 ### Windows (x86_64)
 

@@ -1,7 +1,7 @@
 .docname {Releasing}
 .include {docs}
 
-Releases are built from tags. CI builds Linux, Windows, and macOS and publishes them as a GitHub release.
+Releases are built from tags. CI builds Linux (x86_64 and arm64, as archives and as Flatpak bundles), Windows, and macOS and publishes them as a GitHub release.
 
 ## Keep the changelog
 
@@ -14,6 +14,7 @@ In one commit:
 1. Rename `## [Unreleased]` to the new version and today's date, such as `## [0.2.0] - 2026-12-01`, and start an empty `## [Unreleased]` above it.
 2. Update the links at the bottom of the file: `[Unreleased]` now compares from the new tag, and the new version links to its release.
 3. Set the new version in `Cargo.toml`, then run `cargo build` so `Cargo.lock` picks it up.
+4. Add the version to the top of `<releases>` in `packaging/com.andreashdez.golbevy.metainfo.xml`, such as `<release version="0.2.0" date="2026-12-01"/>`. Software centres show it as the Flatpak's version history.
 
 ```shell
 cargo build
@@ -26,7 +27,7 @@ CI refuses a tag that doesn't match this version, so the tag, the release, and t
 just release-check v0.2.0
 ```
 
-This runs `scripts/check-release-version.sh`, which passes only if the tag is `v` followed by the version in `Cargo.toml`, `Cargo.lock` has the same version, and `CHANGELOG.md` has notes under that version.
+This runs `scripts/check-release-version.sh`, which passes only if the tag is `v` followed by the version in `Cargo.toml`, `Cargo.lock` has the same version, `CHANGELOG.md` has notes under that version, and the Flatpak's metainfo lists it.
 
 ## Tag the release
 
@@ -54,12 +55,31 @@ On a tag, CI runs the usual lint and test jobs, then, once all of them pass:
 | Job               | Output                                         | Notes                                    |
 |-------------------|------------------------------------------------|------------------------------------------|
 | `version`         | Nothing                                        | Runs the same check as `just release-check`; no release job starts unless it passes |
-| `release-linux`   | `gol-bevy-<tag>-x86_64-linux.tar.gz`           | Built on Debian bookworm, so it needs glibc 2.36 or newer. The job fails if the binary needs a newer glibc than `GLIBC_MAX` in `ci.yml` |
+| `release-linux`   | `gol-bevy-<tag>-x86_64-linux.tar.gz`, `gol-bevy-<tag>-aarch64-linux.tar.gz` | Each built natively, on GitHub's x86_64 and arm64 runners, in Debian bookworm, so it needs glibc 2.36 or newer. The job fails if the binary needs a newer glibc than `GLIBC_MAX` in `ci.yml` |
+| `release-flatpak` | `gol-bevy-<tag>-x86_64.flatpak`, `gol-bevy-<tag>-aarch64.flatpak` | The Linux archive of the same architecture, wrapped by `scripts/build-flatpak.sh` with the files in `packaging/`, on the Freedesktop 26.08 runtime |
 | `release-windows` | `gol-bevy-<tag>-x86_64-windows.zip`            | Cross-compiled with MinGW, so no Windows runner is needed |
 | `release-macos`   | `gol-bevy-<tag>-universal-macos.tar.gz`        | Universal binary for Apple silicon and Intel, built on a macOS runner |
-| `release`         | A GitHub release named `gol-bevy <tag>`        | Has all three archives and their `SHA256SUMS` attached, and the version's notes from `CHANGELOG.md` |
+| `release`         | A GitHub release named `gol-bevy <tag>`        | Has every archive and bundle and their `SHA256SUMS` attached, and the version's notes from `CHANGELOG.md` |
 
 Release builds start from scratch rather than from a cache, so a release takes longer than an ordinary CI run.
+
+To try a change to the release jobs before tagging, run CI by hand. It builds every download as a tag would, named after the branch instead of a tag, and publishes nothing; the downloads are the run's artifacts:
+
+```shell
+gh workflow run CI --ref main
+```
+
+## Flatpak
+
+`packaging/` holds what the Flatpak adds to the Linux binary: the manifest `com.andreashdez.golbevy.yml`, the desktop file, the AppStream metainfo that software centres read, and the icon. The `packaging` CI job checks the desktop file and metainfo on every run, as Flathub would. The window names itself `com.andreashdez.golbevy`, the app ID, so desktops match it to the desktop file and its icon.
+
+`scripts/build-flatpak.sh` builds a bundle from a release archive on Linux, for the machine's architecture, with `flatpak` and `flatpak-builder` installed:
+
+```shell
+scripts/build-flatpak.sh dist/gol-bevy-v0.2.0-x86_64-linux.tar.gz dist/gol-bevy-v0.2.0-x86_64.flatpak
+```
+
+The manifest wraps the release binary, so it isn't one Flathub would take as it is: Flathub builds from source, offline, which would need the crates' sources listed in the manifest.
 
 ## Release notes
 

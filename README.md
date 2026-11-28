@@ -35,9 +35,11 @@ installing anything.
 Each tagged release on the [GitHub Releases page](https://github.com/andreashdez/gol_bevy/releases)
 has ready-to-run builds, so no Rust toolchain is needed: unpack the archive for your platform and run `gol-bevy`.
 
-- **Linux (x86_64):** needs glibc 2.36 or newer (Debian 12, Ubuntu 24.04, Fedora 37, or
-  later) and a Wayland or X11 desktop. The file dialogs need an xdg-desktop-portal
-  backend, such as xdg-desktop-portal-gtk or -kde.
+- **Linux (x86_64 and arm64):** needs glibc 2.36 or newer (Debian 12, Ubuntu 24.04,
+  Fedora 37, or later) and a Wayland or X11 desktop. The file dialogs need an
+  xdg-desktop-portal backend, such as xdg-desktop-portal-gtk or -kde.
+- **Flatpak (x86_64 and arm64):** `flatpak install --user gol-bevy-<version>-<arch>.flatpak`
+  fetches the Freedesktop runtime from Flathub and adds the app to your desktop's menu.
 - **Windows (x86_64):** unzip and run `gol-bevy.exe`.
 - **macOS (universal):** the binary is not signed, so macOS blocks it the first time.
   Either allow it under System Settings → Privacy & Security, or run
@@ -163,7 +165,6 @@ The pages are built from `docs/`, so they can be read there too.
 
 - [ ] **Signed and notarized macOS builds**, so the download opens without the `xattr`
   step.
-- [ ] **More downloads**: a Linux arm64 build, and a Flatpak.
 
 ## License
 

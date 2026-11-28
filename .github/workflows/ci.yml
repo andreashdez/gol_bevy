@@ -1,12 +1,15 @@
 name: CI
 
 # Branches run through their pull request, so a push to one doesn't run
-# everything twice. Main and release tags run on push.
+# everything twice. Main and release tags run on push. A manual run builds every
+# release download as a tag would, without publishing anything, to try a change
+# to the release jobs before tagging: gh workflow run CI --ref main
 on:
   push:
     branches: [main]
     tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 # Jobs only read the repository; the release job asks for more itself.
 permissions:
@@ -135,6 +138,32 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --all-targets --all-features --locked
 
+  # And on Linux arm64, which the aarch64 release is built for.
+  test-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    container: rust:1.100.0-bookworm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: apt-get update && apt-get install -y --no-install-recommends $LINUX_DEPS
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --all-targets --all-features --locked
+
+  # The desktop file and AppStream metainfo the Flatpak carries, checked as
+  # Flathub checks them, so a mistake shows before a release rather than in one.
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils appstream
+      - run: desktop-file-validate packaging/com.andreashdez.golbevy.desktop
+      - run: appstreamcli validate --no-net --explain packaging/com.andreashdez.golbevy.metainfo.xml
+
   # A tag must match the version in Cargo.toml before anything is built for it.
   version:
     if: startsWith(github.ref, 'refs/tags/')
@@ -145,14 +174,22 @@ jobs:
           persist-credentials: false
       - run: scripts/check-release-version.sh "$GITHUB_REF_NAME"
 
-  # Release builds run only for tags, once every lint, test, and the version check
-  # have passed.
+  # Release builds run for tags and manual runs, once every lint, test, and, for
+  # a tag, the version check have passed.
   release-linux:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [fmt, clippy, clippy-web, clippy-windows, test, test-macos, test-windows, version]
-    runs-on: ubuntu-latest
+    if: ${{ !cancelled() && !failure() && (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') }}
+    needs: [fmt, clippy, clippy-web, clippy-windows, test, test-macos, test-windows, test-linux-arm64, packaging, version]
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     container: rust:1.100.0-bookworm
     env:
+      ARCH: ${{ matrix.arch }}
       # Symbols are a third of the binary; local release builds keep them for profiling.
       CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
@@ -171,16 +208,49 @@ jobs:
           needed=$(objdump -T target/release/gol-bevy | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n 1)
           echo "The binary needs glibc $needed; at most $GLIBC_MAX is allowed."
           [ "$(printf '%s\n%s\n' "$needed" "$GLIBC_MAX" | sort -V | tail -n 1)" = "$GLIBC_MAX" ]
-      - run: scripts/package-release.sh "gol-bevy-$GITHUB_REF_NAME-x86_64-linux" target/release/gol-bevy
+      - run: scripts/package-release.sh "gol-bevy-$GITHUB_REF_NAME-$ARCH-linux" target/release/gol-bevy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-linux
+          name: release-linux-${{ matrix.arch }}
           path: dist/*.tar.gz
+
+  # A Flatpak bundle of each Linux archive. flatpak-builder makes sandboxes,
+  # which it can't inside a container, so this runs on the runner itself.
+  release-flatpak:
+    if: ${{ !cancelled() && !failure() && (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') }}
+    needs: [release-linux]
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: dist
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+      # Ubuntu keeps unprivileged programs from making the user namespaces
+      # flatpak-builder's sandboxes are made of.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: scripts/build-flatpak.sh "dist/gol-bevy-$GITHUB_REF_NAME-$ARCH-linux.tar.gz" "dist/gol-bevy-$GITHUB_REF_NAME-$ARCH.flatpak"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-flatpak-${{ matrix.arch }}
+          path: dist/*.flatpak
 
   # Cross-compiled with MinGW, so it needs no Windows runner.
   release-windows:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [fmt, clippy, clippy-web, clippy-windows, test, test-macos, test-windows, version]
+    if: ${{ !cancelled() && !failure() && (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') }}
+    needs: [fmt, clippy, clippy-web, clippy-windows, test, test-macos, test-windows, test-linux-arm64, packaging, version]
     runs-on: ubuntu-latest
     container: rust:1.100.0-bookworm
     env:
@@ -204,8 +274,8 @@ jobs:
   # Universal (Apple silicon + Intel) binary, built by the same recipe as local
   # macOS release builds.
   release-macos:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [fmt, clippy, clippy-web, clippy-windows, test, test-macos, test-windows, version]
+    if: ${{ !cancelled() && !failure() && (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') }}
+    needs: [fmt, clippy, clippy-web, clippy-windows, test, test-macos, test-windows, test-linux-arm64, packaging, version]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -222,8 +292,10 @@ jobs:
           name: release-macos
           path: dist/*.tar.gz
 
+  # Publishes only for a tag; a manual run stops at the downloads above.
   release:
-    needs: [release-linux, release-windows, release-macos]
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [release-linux, release-flatpak, release-windows, release-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

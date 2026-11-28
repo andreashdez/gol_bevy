@@ -29,4 +29,4 @@ if [ -z "$section" ]; then
 	exit 1
 fi
 
-printf 'Download the archive for your platform, unpack it, and run gol-bevy.\n\n%s\n' "$section"
+printf 'Download the archive for your platform, unpack it, and run gol-bevy, or on Linux install the Flatpak with flatpak install --user.\n\n%s\n' "$section"

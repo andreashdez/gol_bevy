@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- A glider on a 3 × 3 patch of board, in the dark theme's colours. -->
+  <rect x="4" y="4" width="120" height="120" rx="24" fill="#14171c"/>
+  <g fill="#232830">
+    <rect x="16" y="16" width="28" height="28" rx="5"/>
+    <rect x="84" y="16" width="28" height="28" rx="5"/>
+    <rect x="16" y="50" width="28" height="28" rx="5"/>
+    <rect x="50" y="50" width="28" height="28" rx="5"/>
+  </g>
+  <g fill="#38d98f">
+    <rect x="50" y="16" width="28" height="28" rx="5"/>
+    <rect x="84" y="50" width="28" height="28" rx="5"/>
+    <rect x="16" y="84" width="28" height="28" rx="5"/>
+    <rect x="50" y="84" width="28" height="28" rx="5"/>
+    <rect x="84" y="84" width="28" height="28" rx="5"/>
+  </g>
+</svg>

@@ -83,17 +83,19 @@ Run `just ci-local` before pushing.
 
 `.github/workflows/ci.yml` runs on every pull request, every push to `main`, and every release tag. Pushes to other branches run through their pull request, so nothing runs twice, and a newer push cancels the older run.
 
-| Job              | Runs on        | Command                                                    |
-|------------------|----------------|------------------------------------------------------------|
-| `fmt`            | Linux          | `cargo fmt --all -- --check`                               |
-| `clippy`         | Linux          | `cargo clippy --all-targets --all-features --locked -- -D warnings` |
-| `clippy-web`     | Linux          | Clippy for `wasm32-unknown-unknown`, as `just clippy-web`  |
-| `clippy-windows` | Linux          | Clippy for `x86_64-pc-windows-gnu`, so Windows-only code is checked before a release |
-| `test`           | Linux          | `cargo test --all-targets --all-features --locked`         |
-| `test-macos`     | macOS          | The same tests on macOS                                    |
-| `test-windows`   | Windows        | The same tests on Windows                                  |
+| Job                | Runs on        | Command                                                    |
+|--------------------|----------------|------------------------------------------------------------|
+| `fmt`              | Linux          | `cargo fmt --all -- --check`                               |
+| `clippy`           | Linux          | `cargo clippy --all-targets --all-features --locked -- -D warnings` |
+| `clippy-web`       | Linux          | Clippy for `wasm32-unknown-unknown`, as `just clippy-web`  |
+| `clippy-windows`   | Linux          | Clippy for `x86_64-pc-windows-gnu`, so Windows-only code is checked before a release |
+| `test`             | Linux          | `cargo test --all-targets --all-features --locked`         |
+| `test-macos`       | macOS          | The same tests on macOS                                    |
+| `test-windows`     | Windows        | The same tests on Windows                                  |
+| `test-linux-arm64` | Linux (arm64)  | The same tests on arm64, which the aarch64 release is built for |
+| `packaging`        | Linux          | `desktop-file-validate` and `appstreamcli validate` on the Flatpak's desktop file and metainfo in `packaging/` |
 
-Tags add the release build and release jobs, which wait for all of these; see [Releasing](releasing.qd).
+Tags add the release build and release jobs, which wait for all of these; a manual run builds the downloads without publishing them. See [Releasing](releasing.qd).
 
 `.gitattributes` checks text files out with LF line endings on every platform, Windows included, since the tests and the patterns `build.rs` embeds expect them.
 

@@ -25,6 +25,12 @@ Add a line under Unreleased in the same pull request as the change; see
   once a frame runs its whole 1024 generations, the unbounded board turns to hyperspeed:
   each step runs a power of two generations, doubling while steps are quick, so the
   counter climbs exponentially, and the status bar shows the step, as in **Running ×2¹⁶**.
+- **Linux arm64 downloads**: each release has a build for 64-bit Arm Linux beside the
+  x86_64 one, with the same glibc 2.36 floor.
+- **Flatpak bundles** for x86_64 and arm64 Linux with each release, on the Freedesktop
+  runtime from Flathub. They install with `flatpak install --user`, add the app and its
+  new icon to the desktop's menu, and run sandboxed, opening and saving files through the
+  portal file dialog.
 
 ### Fixed
 
