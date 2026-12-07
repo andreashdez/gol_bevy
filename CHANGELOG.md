@@ -6,6 +6,12 @@ Add a line under Unreleased in the same pull request as the change; see
 
 ## [Unreleased]
 
+### Security
+
+- **serde_json 1.0.157**, which reads workspace files, fixes two advisories:
+  RUSTSEC-2026-0649, where JSON could skip validation, and RUSTSEC-2026-0650, where deeply
+  nested input could overflow the stack.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added
